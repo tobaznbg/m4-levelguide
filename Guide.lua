@@ -345,6 +345,12 @@ local function build()
 	end)
 end
 
+-- "27.11. 17:52" from plan.createdAt ("YYYY-MM-DD HH:MM:SS", local time of the planner website)
+local function planStamp()
+	local y, mo, d, h, mi = tostring(plan and plan.createdAt or ""):match("^(%d+)-(%d+)-(%d+)[ T](%d+):(%d+)")
+	return y and ("Plan vom %s.%s. %s:%s"):format(d, mo, h, mi) or "Plan ohne Datum"
+end
+
 refresh = function()
 	if not win then return end
 	if not steps then
@@ -359,12 +365,12 @@ refresh = function()
 	if not s then
 		win.head:SetText(("Schritt %d/%d"):format(#steps, #steps))
 		win.name:SetText("Plan fertig")
-		win.npc:SetText(plan.targetLevel and ("Ziel: Stufe " .. plan.targetLevel) or "")
+		win.npc:SetText((plan.targetLevel and ("Ziel: Stufe " .. plan.targetLevel .. " · ") or "") .. planStamp())
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText("")
 		win.arrow:Hide(); win.dist:SetText("")
 		return
 	end
-	win.head:SetText(("Schritt %d/%d · %s"):format(G.idx, #steps, KIND[s.k] or s.k))
+	win.head:SetText(("Schritt %d/%d · %s  |cff8e8e93%s|r"):format(G.idx, #steps, KIND[s.k] or s.k, planStamp()))
 	win.name:SetText(s.k == "fly" and ((s.from and (s.from .. " → ") or "→ ") .. (s.to or s.n or "?")) or (s.n or "?"))
 	win.npc:SetText(s.npc and ("NPC: " .. s.npc) or "")
 	win.objs:SetText(table.concat(objectiveLines(s), "\n"))
