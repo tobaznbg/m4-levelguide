@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: m4-levelguide
+## Notes: Leveling navigator (dev): step guide from the companion plan, recorder, session for the planner website.
+## Author: fynix
+## Version: 0.6.2
+## SavedVariables: M4LevelGuideDB
+## OptionalDeps: m4-levelguide_Data
+
+Core.lua
+Casts.lua
+State.lua
+QuestIds.lua
+Session.lua
+Recorder.lua
+Guide.lua
+Names.lua

@@ -1,0 +1,20 @@
+# m4-levelguide
+
+World of Warcraft addon for **WoW Forever** by made four: a leveling navigator. The plan is made on the planner
+website from your game state; the **m4-companion** app uploads the state and brings the plan back into the game.
+The addon itself only shows the steps.
+
+**Install:** use the [m4-companion app](https://github.com/tobaznbg/m4-companion) – it installs and updates this
+addon. Do not download the source code.
+
+## Use
+
+- `/m4lg guide` step window (arrow, distance, objectives, next steps), `/m4lg skip`, `/m4lg back`
+- Steps tick off on their own: accepting, turning in, flights, hearthstone, learning flight points
+- `/m4lg session` shows the state string (normally the companion picks it up after `/reload`)
+
+## Development and releases
+
+- Branch `dev` is development, `main` is live.
+- A push to `main` starts the **Release** workflow; it waits for approval (environment `release`), then the release
+  server signs the addon and every m4-companion app installs it. Raise `## Version:` in the toc for every release.
