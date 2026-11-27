@@ -80,12 +80,23 @@ local function worldSize(m)
 end
 
 -- the player's position on map m (nil when on another continent / unknown)
+-- the player's position in m's coordinates; when the player stands on another map (a neighbouring zone, overlapping
+-- map rects) it is converted through world coordinates, so a step just across a zone border still has a distance
 local function playerOn(m)
 	local p = C_Map.GetPlayerMapPosition(m, "player")
-	if not p then return end
-	local x, y = p:GetXY()
-	if not x or (x == 0 and y == 0) then return end
-	return x, y
+	local x, y
+	if p then x, y = p:GetXY() end
+	if x and not (x == 0 and y == 0) then return x, y end
+	if not (C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos) then return end
+	local cur = C_Map.GetBestMapForUnit("player")
+	local cp = cur and C_Map.GetPlayerMapPosition(cur, "player")
+	if not cp then return end
+	local ok, cont, wp = pcall(C_Map.GetWorldPosFromMapPos, cur, cp)
+	if not (ok and cont and wp) then return end
+	local ok2, _, mp = pcall(C_Map.GetMapPosFromWorldPos, cont, wp, m)
+	if not (ok2 and mp) then return end
+	x, y = mp:GetXY()
+	if x and x > -1 and x < 2 and y > -1 and y < 2 then return x, y end
 end
 
 -- yards and bearing (radians, counter-clockwise from north, like GetPlayerFacing) from (px,py) to (x,y) on m
