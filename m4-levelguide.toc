@@ -13,4 +13,5 @@ QuestIds.lua
 Session.lua
 Recorder.lua
 Guide.lua
+MapRoute.lua
 Names.lua

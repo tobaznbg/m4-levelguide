@@ -1,0 +1,764 @@
+-- m4-levelguide map route (read-only, no game actions): the plan's next steps on the world map.
+-- Walking paths of the plan (travel gold, objective loops blue) as lines, every place to go (accept yellow,
+-- turn-in green, objective blue, flight point / hearth white) as a numbered dot; dots at the same spot share one
+-- label ("12-15"). The current step is bright and larger, later steps fade. Flights and hearthstones break the
+-- line (the next leg starts where they land). "/m4lg karte" switches it on and off (M4LevelGuideDB.noMapRoute).
+--
+-- Drawn like Questie's NPC paths: plain textures bent into quads with vertex offsets (this client has no Line
+-- objects), on the map canvas at a fixed frame level just under Questie's icons. Redrawn only when the map, its
+-- size, the zoom or the current step changed.
+
+local ADDON, ns = ...
+
+local AHEAD, MAX_QUADS = 40, 2500           -- steps drawn after the current one, line pieces at most
+local FRAME_LEVEL = 2014                     -- Questie: paths 2015, icons from 2016 on
+local COLOR = {
+	travel = { 1, 0.78, 0.2 }, objective = { 0.35, 0.75, 1 },
+	accept = { 1, 0.85, 0 }, turnin = { 0.25, 1, 0.4 }, learn = { 1, 1, 1 }, hearth = { 1, 1, 1 },
+}
+local UL, LL = UPPER_LEFT_VERTEX or 1, LOWER_LEFT_VERTEX or 2
+local UR, LR = UPPER_RIGHT_VERTEX or 3, LOWER_RIGHT_VERTEX or 4
+
+local overlay, W, H, scale, shownMap
+local quads, dots, labels = {}, {}, {}
+local nQuad, nDot = 0, 0
+
+-- map to map ---------------------------------------------------------------------------------------------------
+-- Maps are axis aligned: a step's map position goes onto the shown map by x' = ax*x + bx, y' = ay*y + by, found
+-- once per map pair from two points through world coordinates. false: not on the shown map's continent.
+local transforms = {}
+local function transform(from, to)
+	if from == to then return 1, 0, 1, 0 end
+	local key = from * 100000 + to
+	local t = transforms[key]
+	if t == nil then
+		t = false
+		if C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos and CreateVector2D then
+			local function onShown(u)
+				local ok, cont, wpos = pcall(C_Map.GetWorldPosFromMapPos, from, CreateVector2D(u, u))
+				if not (ok and cont and wpos) then return end
+				local ok2, _, mp = pcall(C_Map.GetMapPosFromWorldPos, cont, wpos, to)
+				if ok2 and mp then return mp:GetXY() end
+			end
+			local x0, y0 = onShown(0.25)
+			local x1, y1 = onShown(0.75)
+			if x0 and x1 and x1 ~= x0 and y1 ~= y0 then
+				local ax, ay = (x1 - x0) / 0.5, (y1 - y0) / 0.5
+				t = { ax, x0 - ax * 0.25, ay, y0 - ay * 0.25 }
+			end
+		end
+		transforms[key] = t
+	end
+	if t then return t[1], t[2], t[3], t[4] end
+end
+
+-- canvas units, y down; nil when off the shown map
+local function canvasXY(m, x, y)
+	local ax, bx, ay, by = transform(m, shownMap)
+	if not ax then return end
+	local u, v = ax * x + bx, ay * y + by
+	if u < -0.05 or u > 1.05 or v < -0.05 or v > 1.05 then return end
+	return u * W, v * H
+end
+
+-- drawing ------------------------------------------------------------------------------------------------------
+local function quad(x1, y1, x2, y2, half, c, a)
+	local dx, dy = x2 - x1, y2 - y1
+	local len = math.sqrt(dx * dx + dy * dy)
+	if len < 0.01 or nQuad >= MAX_QUADS then return end
+	nQuad = nQuad + 1
+	local t = quads[nQuad]
+	if not t then
+		t = overlay:CreateTexture(nil, "ARTWORK")
+		t:SetTexture("Interface\\BUTTONS\\WHITE8X8")
+		quads[nQuad] = t
+	end
+	local nx, ny = -dy / len * half, dx / len * half
+	local slx, sly, srx, sry = x1 + nx, y1 + ny, x1 - nx, y1 - ny
+	local elx, ely, erx, ery = x2 + nx, y2 + ny, x2 - nx, y2 - ny
+	local minX, maxX = math.min(slx, srx, elx, erx), math.max(slx, srx, elx, erx)
+	local minY, maxY = math.min(sly, sry, ely, ery), math.max(sly, sry, ely, ery)
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", overlay, "TOPLEFT", minX, -minY)
+	t:SetPoint("BOTTOMRIGHT", overlay, "TOPLEFT", maxX, -maxY)
+	t:SetVertexOffset(UL, slx - minX, minY - sly)
+	t:SetVertexOffset(UR, elx - maxX, minY - ely)
+	t:SetVertexOffset(LL, srx - minX, maxY - sry)
+	t:SetVertexOffset(LR, erx - maxX, maxY - ery)
+	t:SetVertexColor(c[1], c[2], c[3], a)
+	t:Show()
+end
+
+-- a step's path as a line; points closer than `gap` canvas units are merged (the plan's paths are dense)
+local function polyline(path, half, c, a, gap)
+	local m = path[1]
+	local px, py
+	for i = 2, #path - 1, 2 do
+		local x, y = canvasXY(m, path[i], path[i + 1])
+		if x then
+			if not px then
+				px, py = x, y
+			else
+				local dx, dy = x - px, y - py
+				if dx * dx + dy * dy >= gap * gap or i >= #path - 2 then
+					quad(px, py, x, y, half, c, a)
+					px, py = x, y
+				end
+			end
+		else
+			px, py = nil, nil
+		end
+	end
+end
+
+-- places: the game's own symbols (yellow ! accept, yellow ? turn in, flight master, hearthstone), objectives a
+-- blue dot. The mouse shows what happens there (step, quest, NPC); clicks go through to the map.
+-- An objective step's planned loop is worth drawing for collecting (items, objects to use): the loop leads past
+-- the places. For pure kill quests the game's own quest areas show it better. The plan does not say which kind it
+-- is, so the quest log decides: a loop is drawn when the quest is in the log and one of its open objectives is
+-- not "kill a monster". Not in the log yet: no loop.
+local function showLoop(s)
+	if s.k ~= "objective" then return true end
+	-- the website says what kind of work it is (t: kill / gather / mixed); the quest log only as a fallback
+	if s.t then return s.t ~= "kill" end
+	if not (s.q and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(s.q)) then return false end
+	for _, o in ipairs(C_QuestLog.GetQuestObjectives(s.q) or {}) do
+		if not o.finished and o.type and o.type ~= "monster" then return true end
+	end
+	return false
+end
+
+local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local ICON = {
+	accept = "Interface\\GossipFrame\\AvailableQuestIcon", turnin = "Interface\\GossipFrame\\ActiveQuestIcon",
+	learn = "Interface\\GossipFrame\\TaxiGossipIcon", hearth = "Interface\\Icons\\INV_Misc_Rune_01",
+}
+local KIND_TEXT = { accept = "Annehmen", turnin = "Abgeben", objective = "Questziel", learn = "Flugpunkt lernen",
+	hearth = "Ruhestein", travel = "Laufen" }
+
+local function markerTooltip(self)
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	for k, s in ipairs(self.entries or {}) do
+		local c = COLOR[s.k] or { 1, 1, 1 }
+		GameTooltip:AddLine(("Schritt %d: %s"):format(s.i, KIND_TEXT[s.k] or s.k), c[1], c[2], c[3])
+		GameTooltip:AddLine((s.n or "?") .. (s.npc and (" – " .. s.npc) or ""), 1, 1, 1, true)
+		if k >= 8 then break end
+	end
+	GameTooltip:Show()
+end
+
+local function dot(i)
+	local d = dots[i]
+	if not d then
+		d = CreateFrame("Frame", nil, overlay)
+		d.glow = d:CreateTexture(nil, "BACKGROUND")
+		d.glow:SetTexture(CIRCLE)
+		d.glow:SetPoint("CENTER")
+		d.icon = d:CreateTexture(nil, "ARTWORK")
+		d.icon:SetAllPoints()
+		if d.SetMouseMotionEnabled then
+			d:SetMouseMotionEnabled(true)
+			if d.SetMouseClickEnabled then d:SetMouseClickEnabled(false) end
+		else
+			d:EnableMouse(true)
+		end
+		d:SetScript("OnEnter", markerTooltip)
+		d:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		dots[i] = d
+	end
+	return d
+end
+
+local function hideFrom(list, n)
+	for i = n, #list do list[i]:Hide() end
+end
+
+local function draw()
+	nQuad, nDot = 0, 0
+	local steps, idx
+	if ns.GuideState then steps, idx = ns.GuideState() end
+	local on = not (M4LevelGuideDB and M4LevelGuideDB.noMapRoute)
+	if on and steps and idx and steps[idx] then
+		local half = 2 / scale
+		local gap = 5 / scale
+		local dotSize = 16 / scale
+		local groups = {}
+		local last = math.min(#steps, idx + AHEAD)
+		for i = idx, last do
+			local s = steps[i]
+			local cur = i == idx
+			local a = cur and 1 or math.max(0.35, 0.85 - (i - idx) * 0.02)
+			local c = COLOR[s.k]
+			-- objective loops are not drawn: for kill and collect quests the game's own quest areas show better
+			-- where to go than one planned loop through them
+			if s.path and c and showLoop(s) then polyline(s.path, cur and half * 1.6 or half, c, a, gap) end
+			if s.m and s.x and s.k ~= "travel" and c then
+				local x, y = canvasXY(s.m, s.x, s.y)
+				if x then
+					local g
+					for _, o in ipairs(groups) do
+						local dx, dy = o.x - x, o.y - y
+						if dx * dx + dy * dy < (dotSize * 1.2) ^ 2 then g = o break end
+					end
+					if not g then
+						g = { x = x, y = y, entries = {}, kind = s.k, c = c, a = a, cur = false }
+						groups[#groups + 1] = g
+					end
+					g.entries[#g.entries + 1] = { i = i, k = s.k, n = s.n, npc = s.npc }
+					if cur then g.cur = true end
+				end
+			end
+		end
+		for _, g in ipairs(groups) do
+			nDot = nDot + 1
+			local d = dot(nDot)
+			-- the symbol of the next thing to do there; only the current destination is large and glows
+			local size = g.cur and dotSize * 1.5 or dotSize
+			d:SetSize(size, size)
+			d:ClearAllPoints()
+			d:SetPoint("CENTER", overlay, "TOPLEFT", g.x, -g.y)
+			local icon = ICON[g.kind]
+			if icon then
+				d.icon:SetTexture(icon)
+				d.icon:SetVertexColor(1, 1, 1, g.cur and 1 or math.min(1, g.a + 0.15))
+			else
+				d.icon:SetTexture(CIRCLE)
+				d.icon:SetVertexColor(g.c[1], g.c[2], g.c[3], g.cur and 1 or math.min(1, g.a + 0.1))
+			end
+			d.glow:SetSize(size * 1.7, size * 1.7)
+			d.glow:SetVertexColor(1, 1, 1, 0.45)
+			d.glow:SetShown(g.cur)
+			d.entries = g.entries
+			d:Show()
+		end
+	end
+	hideFrom(quads, nQuad + 1)
+	hideFrom(dots, nDot + 1)
+	local first = steps and idx and steps[idx]
+	ns.mapRouteInfo = ("Karte %s, Schritt %s/%s (Karte des Schritts %s), %d Linienstücke, %d Punkte")
+		:format(tostring(shownMap), tostring(idx), tostring(steps and #steps),
+		tostring(first and (first.m or (first.path and first.path[1]))), nQuad, nDot)
+end
+
+-- minimap ------------------------------------------------------------------------------------------------------
+-- Like a navigation device: the current step's way as one line (walk gold, objective loop blue), cut to the round
+-- minimap, and the destination as the quest symbol (yellow ! / ?, objective a blue dot) that stays on the
+-- minimap's edge when it is out of range, so it shows the direction. Later steps are left out (the world map
+-- shows them). Own code, no library (Questie's HereBeDragons is not loaded on this client): the points are turned
+-- into world coordinates once per step, then placed against the player's world position, the minimap's zoom and,
+-- with a rotating minimap, the player's facing. Redrawn only when the player moved, turned or zoomed.
+local MINI_EVERY, MINI_TRAIL, MINI_GAP, MINI_HALF, MINI_ICON = 0.05, 0.002, 4, 1.5, 15
+-- the minimap's diameter in yards by zoom level (0 = farthest), as Blizzard's minimap shows it
+local MINI_YARDS = {
+	indoor = { [0] = 300, 240, 180, 120, 80, 50 },
+	outdoor = { [0] = 466 + 2 / 3, 400, 333 + 1 / 3, 266 + 2 / 3, 200, 133 + 1 / 3 },
+}
+local miniFrame, miniMask, miniIcon
+local miniLines, miniUsed = {}, 0
+local miniPath, miniDest = {}, nil   -- world points { cont, wx, wy } of the way; destination { cont, wx, wy, kind }
+local miniColor = COLOR.travel
+local lastMiniKey, lastPlace
+-- collecting: the places of the objects / mobs (step's pts) as dots - the next one (ns.spots.target, from
+-- Guide.lua) big and bright, lately visited ones grey; world points { cont, wx, wy, k }
+local miniSpots, miniSpotFor, spotTex = {}, nil, {}
+local SPOT, SPOT_NEXT = 6, 11
+
+local function worldOf(m, x, y)
+	if not (C_Map.GetWorldPosFromMapPos and CreateVector2D) then return end
+	local ok, cont, wpos = pcall(C_Map.GetWorldPosFromMapPos, m, CreateVector2D(x, y))
+	if ok and cont and wpos then return cont, wpos:GetXY() end
+end
+
+local function miniSetup()
+	if miniFrame then return end
+	miniFrame = CreateFrame("Frame", nil, Minimap)
+	miniFrame:SetAllPoints(Minimap)
+	miniFrame:SetFrameStrata("HIGH")
+	-- the round minimap: lines are cut to its circle
+	miniMask = miniFrame:CreateMaskTexture()
+	miniMask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	miniMask:SetAllPoints(Minimap)
+	miniIcon = miniFrame:CreateTexture(nil, "OVERLAY")
+	miniIcon:SetSize(MINI_ICON, MINI_ICON)
+end
+
+local function miniLine(i)
+	local t = miniLines[i]
+	if not t then
+		t = miniFrame:CreateTexture(nil, "ARTWORK")
+		t:SetTexture("Interface\\BUTTONS\\WHITE8X8")
+		t:AddMaskTexture(miniMask)
+		miniLines[i] = t
+	end
+	return t
+end
+
+-- a line piece between two points in minimap pixels from the center (y up)
+local function miniSegment(x1, y1, x2, y2, r)
+	local dx, dy = x2 - x1, y2 - y1
+	local len = math.sqrt(dx * dx + dy * dy)
+	if len < 0.5 then return end
+	miniUsed = miniUsed + 1
+	local t = miniLine(miniUsed)
+	-- to y-down coordinates from the top left corner, as the quad code wants them
+	local ax, ay, bx, by = r + x1, r - y1, r + x2, r - y2
+	local nx, ny = -(by - ay) / len * MINI_HALF, (bx - ax) / len * MINI_HALF
+	local slx, sly, srx, sry = ax + nx, ay + ny, ax - nx, ay - ny
+	local elx, ely, erx, ery = bx + nx, by + ny, bx - nx, by - ny
+	local minX, maxX = math.min(slx, srx, elx, erx), math.max(slx, srx, elx, erx)
+	local minY, maxY = math.min(sly, sry, ely, ery), math.max(sly, sry, ely, ery)
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", miniFrame, "TOPLEFT", minX, -minY)
+	t:SetPoint("BOTTOMRIGHT", miniFrame, "TOPLEFT", maxX, -maxY)
+	t:SetVertexOffset(UL, slx - minX, minY - sly)
+	t:SetVertexOffset(UR, elx - maxX, minY - ely)
+	t:SetVertexOffset(LL, srx - minX, maxY - sry)
+	t:SetVertexOffset(LR, erx - maxX, maxY - ery)
+	t:SetVertexColor(miniColor[1], miniColor[2], miniColor[3], 0.95)
+	t:Show()
+end
+
+-- the current step's way and destination in world coordinates (only when the step changes)
+local function buildMinimap()
+	local steps, idx
+	if ns.GuideState then steps, idx = ns.GuideState() end
+	local on = not (M4LevelGuideDB and M4LevelGuideDB.noMapRoute)
+	local key = tostring(on) .. ":" .. tostring(idx) .. ":" .. tostring(steps and #steps)
+	if key == lastMiniKey then return end
+	lastMiniKey, lastPlace = key, nil
+	wipe(miniPath)
+	wipe(miniSpots)
+	miniDest, miniSpotFor = nil, nil
+	if not (on and steps and idx and steps[idx]) then return end
+	local s = steps[idx]
+	if s.k == "objective" and s.t ~= "kill" and s.pts and s.pts[1] then
+		local pm = s.pts[1]
+		for i = 2, #s.pts - 1, 2 do
+			local cont, wx, wy = worldOf(pm, s.pts[i], s.pts[i + 1])
+			if cont then miniSpots[#miniSpots + 1] = { cont, wx, wy, i / 2 } end
+		end
+		miniSpotFor = idx
+	end
+	-- the way: this step's; a step without one (accept / turn in right at the NPC) shows the next way already -
+	-- otherwise there is nothing to see but the symbol under the player's own arrow
+	local w = s
+	if not (s.path and s.path[1]) then
+		for j = idx + 1, math.min(#steps, idx + 8) do
+			local n = steps[j]
+			if n.k == "fly" or n.k == "hearth" then break end
+			if n.path and n.path[1] then w = n break end
+		end
+	end
+	miniColor = COLOR[w.k] or COLOR.travel
+	-- an objective loop is not drawn (the game's quest areas show kill / collect places better): no line, and
+	-- no symbol in the middle of the area either
+	if not showLoop(w) then return end
+	if w.path and w.path[1] then
+		local m, lx, ly = w.path[1], nil, nil
+		for j = 2, #w.path - 1, 2 do
+			local x, y = w.path[j], w.path[j + 1]
+			if not lx or (x - lx) ^ 2 + (y - ly) ^ 2 >= MINI_TRAIL * MINI_TRAIL or j >= #w.path - 2 then
+				local cont, wx, wy = worldOf(m, x, y)
+				if cont then miniPath[#miniPath + 1] = { cont, wx, wy } end
+				lx, ly = x, y
+			end
+		end
+	end
+	-- the destination: where the shown way leads - a walk ends where the next step with a place happens; with no
+	-- way at all, this step's own place
+	local d = (w ~= s) and w or s
+	if d.k == "travel" then
+		local from = 0
+		for j = idx, #steps do if steps[j] == d then from = j break end end
+		for j = from + 1, math.min(#steps, from + 3) do
+			if steps[j].m and steps[j].x and steps[j].k ~= "travel" then d = steps[j] break end
+		end
+	end
+	if d.m and d.x then
+		local cont, wx, wy = worldOf(d.m, d.x, d.y)
+		if cont then miniDest = { cont, wx, wy, d.k } end
+	end
+end
+
+-- place way and symbol against the player (only when he moved, turned or zoomed)
+local function placeMinimap()
+	miniSetup()
+	local m = C_Map.GetBestMapForUnit("player")
+	local p = m and C_Map.GetPlayerMapPosition(m, "player")
+	local pc, px, py
+	if p then pc, px, py = worldOf(m, p:GetXY()) end
+	local rotate = GetCVar("rotateMinimap") == "1"
+	local facing = rotate and (GetPlayerFacing() or 0) or 0
+	local zoom, indoor = Minimap:GetZoom() or 0, IsIndoors()
+	local sp = ns.spots
+	local spOn = sp and sp.idx == miniSpotFor and #miniSpots > 0
+	local nVisited = 0
+	if spOn then for _ in pairs(sp.visited) do nVisited = nVisited + 1 end end
+	local placeKey = pc and ("%d:%.1f:%.1f:%.2f:%d:%s:%s:%d"):format(pc, px, py, facing, zoom, tostring(indoor),
+		tostring(spOn and sp.target), nVisited) or "none"
+	if placeKey == lastPlace then return end
+	lastPlace = placeKey
+	miniUsed = 0
+	miniIcon:Hide()
+	local spotsUsed = 0
+	if pc and Minimap:IsVisible() and #miniSpots > 0 then
+		local yards = (indoor and MINI_YARDS.indoor or MINI_YARDS.outdoor)[zoom] or 300
+		local r = Minimap:GetWidth() / 2
+		local perYard = r / (yards / 2)
+		local cs, sn = math.cos(facing), math.sin(facing)
+		local now = GetTime()
+		for _, pt in ipairs(miniSpots) do
+			if pt[1] == pc then
+				local ex, ny = -(pt[3] - py), pt[2] - px
+				if rotate then ex, ny = ex * cs + ny * sn, -ex * sn + ny * cs end
+				local x, y = ex * perYard, ny * perYard
+				local isNext = spOn and pt[4] == sp.target
+				local d = math.sqrt(x * x + y * y)
+				local limit = r - SPOT_NEXT / 2 - 2
+				-- the next place stays on the edge when out of range; the others only inside
+				if isNext and d > limit and d > 0 then x, y, d = x / d * limit, y / d * limit, limit end
+				if d <= limit then
+					spotsUsed = spotsUsed + 1
+					local t = spotTex[spotsUsed]
+					if not t then
+						t = miniFrame:CreateTexture(nil, "OVERLAY")
+						t:SetTexture(CIRCLE)
+						spotTex[spotsUsed] = t
+					end
+					local seen = spOn and sp.visited[pt[4]]
+					local c = COLOR.objective
+					if isNext then
+						t:SetSize(SPOT_NEXT, SPOT_NEXT); t:SetVertexColor(1, 0.85, 0.1, 1)
+					elseif seen and now - seen <= (sp.again or 300) then
+						t:SetSize(SPOT, SPOT); t:SetVertexColor(0.5, 0.5, 0.5, 0.6)
+					else
+						t:SetSize(SPOT, SPOT); t:SetVertexColor(c[1], c[2], c[3], 0.9)
+					end
+					t:ClearAllPoints()
+					t:SetPoint("CENTER", Minimap, "CENTER", x, y)
+					t:Show()
+				end
+			end
+		end
+	end
+	for k = spotsUsed + 1, #spotTex do spotTex[k]:Hide() end
+	if pc and Minimap:IsVisible() and (#miniPath > 0 or miniDest) then
+		local yards = (indoor and MINI_YARDS.indoor or MINI_YARDS.outdoor)[zoom] or 300
+		local r = Minimap:GetWidth() / 2
+		local perYard = r / (yards / 2)
+		local cs, sn = math.cos(facing), math.sin(facing)
+		local function screen(pt)
+			-- world x grows to the north, y to the west: east = -dy, north = dx
+			local ex, ny = -(pt[3] - py), pt[2] - px
+			if rotate then ex, ny = ex * cs + ny * sn, -ex * sn + ny * cs end
+			return ex * perYard, ny * perYard
+		end
+		-- the way: pieces at least MINI_GAP pixels long, only near the visible circle (the mask cuts the rest)
+		local lx, ly, lin
+		local near = (r * 1.3) ^ 2
+		for _, pt in ipairs(miniPath) do
+			if pt[1] == pc then
+				local x, y = screen(pt)
+				local inside = x * x + y * y <= near
+				if not lx then
+					lx, ly, lin = x, y, inside
+				elseif (x - lx) ^ 2 + (y - ly) ^ 2 >= MINI_GAP * MINI_GAP then
+					if inside or lin then miniSegment(lx, ly, x, y, r) end
+					lx, ly, lin = x, y, inside
+				end
+			end
+		end
+		-- the destination's symbol, on the edge when out of range
+		if miniDest and miniDest[1] == pc then
+			local x, y = screen(miniDest)
+			local d = math.sqrt(x * x + y * y)
+			local limit = r - MINI_ICON / 2 - 2
+			if d > limit and d > 0 then x, y = x / d * limit, y / d * limit end
+			local icon = ICON[miniDest[4]]
+			miniIcon:SetTexture(icon or CIRCLE)
+			if icon then miniIcon:SetVertexColor(1, 1, 1, 1) else
+				local c = COLOR[miniDest[4]] or COLOR.objective
+				miniIcon:SetVertexColor(c[1], c[2], c[3], 1)
+			end
+			miniIcon:ClearAllPoints()
+			miniIcon:SetPoint("CENTER", Minimap, "CENTER", x, y)
+			miniIcon:Show()
+		end
+	end
+	for k = miniUsed + 1, #miniLines do miniLines[k]:Hide() end
+end
+
+local function minimapTick()
+	buildMinimap()
+	placeMinimap()
+	-- for reading from the SavedVariables file: points of the way, pieces drawn, the last error
+	M4LevelGuideDB = M4LevelGuideDB or {}
+	local d = M4LevelGuideDB.miniDiag
+	if not d then d = {}; M4LevelGuideDB.miniDiag = d end
+	d.points, d.pieces, d.dest, d.zoom = #miniPath, miniUsed, miniDest and miniDest[4] or nil, Minimap:GetZoom()
+	d.err = ns.mapRouteError and tostring(ns.mapRouteError) or nil
+end
+
+-- driver -------------------------------------------------------------------------------------------------------
+local lastKey
+local function update()
+	local canvas = WorldMapFrame:GetCanvas()
+	W, H = canvas:GetWidth(), canvas:GetHeight()
+	scale = WorldMapFrame.ScrollContainer.GetCanvasScale and WorldMapFrame.ScrollContainer:GetCanvasScale() or 1
+	if not scale or scale <= 0 then scale = 1 end
+	shownMap = WorldMapFrame:GetMapID()
+	local _, idx
+	if ns.GuideState then _, idx = ns.GuideState() end
+	local key = table.concat({ tostring(shownMap), tostring(idx), math.floor(W), math.floor(H),
+		math.floor(scale * 10), tostring(M4LevelGuideDB and M4LevelGuideDB.noMapRoute) }, ":")
+	if key == lastKey then return end
+	lastKey = key
+	local ok, err = pcall(draw)
+	if not ok then ns.mapRouteError = err end
+end
+
+local function setup()
+	if overlay or not (WorldMapFrame and WorldMapFrame.GetCanvas) then return overlay ~= nil end
+	local canvas = WorldMapFrame:GetCanvas()
+	if not canvas then return false end
+	overlay = CreateFrame("Frame", nil, canvas)
+	overlay:SetAllPoints(canvas)
+	overlay:SetFrameLevel(FRAME_LEVEL)
+	local acc = 0
+	overlay:SetScript("OnUpdate", function(_, el)
+		acc = acc + el
+		if acc < 0.25 then return end
+		acc = 0
+		ns.Time("map:world", update)
+	end)
+	overlay:SetScript("OnShow", function() lastKey = nil end)
+	return true
+end
+
+-- the minimap pins follow the player every MINI_EVERY seconds (only while the minimap shows any)
+local function safeMini()
+	local ok, err = pcall(minimapTick)
+	if not ok then ns.mapRouteError = err end
+end
+local miniFrame, miniAcc = CreateFrame("Frame"), 0
+miniFrame:SetScript("OnUpdate", function(_, el)
+	miniAcc = miniAcc + el
+	if miniAcc < MINI_EVERY then return end
+	miniAcc = 0
+	ns.Time("map:minimap", safeMini)
+end)
+-- the world map can be loaded only when it is opened the first time: try until it is there
+local tries = 0
+local ticker
+ticker = C_Timer.NewTicker(2, function()
+	tries = tries + 1
+	if setup() or tries > 60 then ticker:Cancel() end
+end)
+
+M4LG_MapRouteCmd = function()
+	M4LevelGuideDB = M4LevelGuideDB or {}
+	M4LevelGuideDB.noMapRoute = not M4LevelGuideDB.noMapRoute or nil
+	lastKey, lastMiniKey = nil, nil
+	print("|cff34c759m4lg|r: Route auf der Karte " .. (M4LevelGuideDB.noMapRoute and "aus" or "an")
+		.. (ns.mapRouteError and (" (letzter Fehler: " .. tostring(ns.mapRouteError) .. ")") or ""))
+	print(("|cff34c759m4lg|r: Weltkarte %s, Minimap %s (%d Punkte), zuletzt: %s"):format(overlay and "bereit" or "nicht bereit",
+		"eigene Darstellung", miniUsed, tostring(ns.mapRouteInfo or "noch nicht gezeichnet")))
+end
+
+-- nameplate symbols ----------------------------------------------------------------------------------------------
+-- A sword on the nameplate of a mob to be killed for a quest, a bag on one that drops a quest item - as long as
+-- that objective is open in the quest log (to do without Questie). The plan carries the mobs of its quests
+-- (plan.mobs = { npc, quest, kind, ... }, kind 1 kill / 2 drop; planner from QuestieDB).
+-- Questie's symbols (copied into Icons/, so they stay when Questie is gone)
+local PLATE_ICON = { [1] = "Interface\\AddOns\\m4-levelguide\\Icons\\slay.blp", [2] = "Interface\\AddOns\\m4-levelguide\\Icons\\loot.blp" }
+local PLATE_SIZE, PLATE_X, PLATE_Y = 16, -17, -7   -- as Questie (nameplateX / nameplateY defaults)
+local plateMobs   -- npc id -> { { q, kind, item }, ... }
+local function isSecret(v) return issecretvalue ~= nil and v ~= nil and issecretvalue(v) end
+
+-- plan.mobs2 = { npc, quest, kind, item, ... } (item 0 for a kill); older plans: plan.mobs = { npc, quest, kind }
+local function mobsOfPlan()
+	if plateMobs then return plateMobs end
+	plateMobs = {}
+	local plan = M4LevelGuideData and M4LevelGuideData.plan
+	local list, step = plan and plan.mobs2, 4
+	if type(list) ~= "table" then list, step = plan and plan.mobs, 3 end
+	if type(list) == "table" then
+		for i = 1, #list - step + 1, step do
+			local npc = list[i]
+			local t = plateMobs[npc]
+			if not t then t = {}; plateMobs[npc] = t end
+			local item = step == 4 and list[i + 3] or 0
+			t[#t + 1] = { list[i + 1], list[i + 2], item ~= 0 and item or nil }
+		end
+	end
+	return plateMobs
+end
+
+-- the item's name in the client's language (nil until the client has it cached; asking loads it)
+local function itemName(id)
+	if C_Item and C_Item.GetItemNameByID then return C_Item.GetItemNameByID(id) end
+	return (GetItemInfo(id))
+end
+
+-- is this very objective of quest q open? item: the objective whose text holds the item's name; kill: the one
+-- holding the mob's name. Name unknown (item not cached, secret name): any open objective of that type.
+local function objectiveOpen(q, kind, item, mobName)
+	local objs = C_QuestLog.GetQuestObjectives(q) or {}
+	if #objs == 0 then return true end
+	local want = (kind == 1) and "monster" or "item"
+	local name = (kind == 2 and item) and itemName(item) or (kind == 1 and mobName) or nil
+	if name then
+		local matched = false
+		for _, o in ipairs(objs) do
+			if o.text and o.text:find(name, 1, true) then
+				matched = true
+				if not o.finished then return true end
+			end
+		end
+		if matched then return false end   -- that objective is done
+	end
+	for _, o in ipairs(objs) do
+		if not o.finished and (o.type == want or o.type == nil) then return true end
+	end
+	return false
+end
+
+-- 1 / 2 when one of the mob's quests is in the log with its objective open (kill first); the quest and item
+local function plateKind(npc, mobName)
+	local list = mobsOfPlan()[npc]
+	if not list then return end
+	local best, bestQ, bestItem
+	for _, e in ipairs(list) do
+		local q, kind, item = e[1], e[2], e[3]
+		if C_QuestLog.GetLogIndexForQuestID(q) and not C_QuestLog.IsComplete(q) and objectiveOpen(q, kind, item, mobName) then
+			if not best or kind < best then best, bestQ, bestItem = kind, q, item end
+		end
+	end
+	return best, bestQ, bestItem
+end
+
+-- drop chance of a quest item from a mob: from the plan (all players' loot records, plan.drops = { npc, quest,
+-- percent, corpses, ... }), else from this player's own (M4LevelGuideDB.lootLog: corpses of the mob, those with
+-- that item - or with any quest item "*" when the item is not known). Percent and corpses, nil below DROP_MIN.
+local DROP_MIN = 3
+local planDrops, ownDrops, ownSeen
+local function dropChance(npc, q, item)
+	if not planDrops then
+		planDrops = {}
+		local list = M4LevelGuideData and M4LevelGuideData.plan and M4LevelGuideData.plan.drops
+		if type(list) == "table" then
+			for i = 1, #list - 3, 4 do planDrops[list[i] .. ":" .. list[i + 1]] = { list[i + 2], list[i + 3] } end
+		end
+	end
+	local d = q and planDrops[npc .. ":" .. q]
+	if d then return d[1], d[2], true end
+	local log = M4LevelGuideDB and M4LevelGuideDB.lootLog
+	if not log then return end
+	if ownSeen ~= #log then   -- recounted only when new corpses were looted
+		ownSeen, ownDrops = #log, {}
+		for _, e in ipairs(log) do
+			if e.src == "npc" and e.id then
+				local c = ownDrops[e.id]
+				if not c then c = { n = 0, quest = 0, items = {} }; ownDrops[e.id] = c end
+				c.n = c.n + 1
+				local s = e.items or ""
+				if s:find("*", 1, true) then c.quest = c.quest + 1 end
+				for id in s:gmatch("(%d+):") do c.items[tonumber(id)] = (c.items[tonumber(id)] or 0) + 1 end
+			end
+		end
+	end
+	local c = ownDrops[npc]
+	if not c or c.n < DROP_MIN then return end
+	local got = item and (c.items[item] or 0) or c.quest
+	return math.floor(100 * got / c.n + 0.5), c.n, false
+end
+
+-- for reading from the SavedVariables file: what the last plates gave (secret GUID, npc, symbol, error)
+local function plateDiag(key, v)
+	M4LevelGuideDB = M4LevelGuideDB or {}
+	local d = M4LevelGuideDB.plateDiag
+	if not d then d = { n = 0 }; M4LevelGuideDB.plateDiag = d end
+	d[key] = v
+end
+
+local function updatePlate(unit)
+	if not (unit and C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end
+	local plate = C_NamePlate.GetNamePlateForUnit(unit)
+	plateDiag("n", ((M4LevelGuideDB and M4LevelGuideDB.plateDiag and M4LevelGuideDB.plateDiag.n) or 0) + 1)
+	plateDiag("mobs", (function() local c = 0 for _ in pairs(mobsOfPlan()) do c = c + 1 end return c end)())
+	if not plate then plateDiag("last", "no plate for " .. tostring(unit)) return end
+	plateDiag("forbidden", plate.IsForbidden and plate:IsForbidden() or false)
+	local g = UnitGUID(unit)
+	if isSecret(g) then plateDiag("last", "secret guid"); return end   -- in combat on this client: keep what is shown
+	local kind, kindQ, kindItem, npc
+	if g then
+		local typ, _, _, _, _, id = strsplit("-", g)
+		npc = tonumber(id)
+		local nm = UnitName(unit)
+		if isSecret(nm) then nm = nil end
+		if typ == "Creature" and npc then kind, kindQ, kindItem = plateKind(npc, nm) end
+		plateDiag("last", ("%s npc %s kind %s"):format(tostring(typ), tostring(id), tostring(kind)))
+		if kind then plateDiag("lastHit", ("npc %s kind %s"):format(tostring(id), tostring(kind))) end
+	else
+		plateDiag("last", "no guid")
+	end
+	local holder = plate.m4lgQuestIcon
+	if not kind then if holder then holder:Hide() end return end
+	if not holder then
+		-- exactly as Questie draws its symbol: a frame created without parent, strata HIGH, then hung on the plate
+		-- and placed at its left edge (a texture on the plate, or a frame created on it, stayed invisible)
+		holder = CreateFrame("Frame")
+		holder:SetFrameStrata("HIGH")
+		holder:SetFrameLevel(10)
+		holder:SetWidth(PLATE_SIZE)
+		holder:SetHeight(PLATE_SIZE)
+		holder:EnableMouse(false)
+		holder:SetParent(plate)
+		holder:SetPoint("LEFT", PLATE_X, PLATE_Y)
+		holder.tex = holder:CreateTexture(nil, "ARTWORK")
+		holder.tex:ClearAllPoints()
+		holder.tex:SetAllPoints(holder)
+		-- the drop chance left of the bag
+		holder.txt = holder:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		holder.txt:SetPoint("RIGHT", holder, "LEFT", -1, 0)
+		plate.m4lgQuestIcon = holder
+	end
+	holder.tex:SetTexture(PLATE_ICON[kind])
+	local pct, corpses, fromAll
+	if kind == 2 then pct, corpses, fromAll = dropChance(npc, kindQ, kindItem) end
+	-- white: from all players, grey: only from own loot so far
+	holder.txt:SetText(pct and ((fromAll and "|cffffffff" or "|cffb0b0b0") .. pct .. "%|r") or "")
+	holder:Show()
+	plateDiag("shown", ("visible %s at %s,%s tex %s"):format(tostring(holder:IsVisible()), tostring(holder:GetLeft()),
+		tostring(holder:GetTop()), tostring(holder.tex:GetTexture())))
+end
+
+local function updateAllPlates()
+	if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end
+	for _, plate in ipairs(C_NamePlate.GetNamePlates() or {}) do
+		local unit = plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit)
+		if unit then updatePlate(unit) end
+	end
+end
+
+local plateFrame = CreateFrame("Frame")
+plateFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+plateFrame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+plateFrame:RegisterEvent("QUEST_LOG_UPDATE")
+plateFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+plateFrame:RegisterEvent("LOOT_CLOSED")   -- a corpse looted: the own drop chance changed
+plateFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")   -- an item name arrived: the exact objective can be checked
+local platePending = false
+plateFrame:SetScript("OnEvent", function(_, ev, unit)
+	if ev == "NAME_PLATE_UNIT_ADDED" then
+		local ok, err = pcall(updatePlate, unit)
+		if not ok then plateDiag("err", tostring(err)) end
+	elseif ev == "NAME_PLATE_UNIT_REMOVED" then
+		local plate = C_NamePlate.GetNamePlateForUnit(unit)
+		if plate and plate.m4lgQuestIcon then plate.m4lgQuestIcon:Hide() end
+	elseif not platePending then
+		-- the log changed (an objective done) or the fight ended (GUIDs readable again): all plates, once
+		platePending = true
+		C_Timer.After(0.5, function() platePending = false; pcall(updateAllPlates) end)
+	end
+end)

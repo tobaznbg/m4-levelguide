@@ -1,7 +1,8 @@
 -- m4-levelguide: records the player's own casts (read-only), to measure how long gathering a quest
 -- object or opening something really takes on WoW Forever: spell ID and name, the cast time the
 -- client reports (UnitCastingInfo), how it ended, and the object under the mouse when it started.
--- Saved in M4LevelGuideDB.casts (written on /reload or logout).
+-- Saved in M4LevelGuideDB.casts (written on /reload or logout). Recorded quietly; the chat line per
+-- cast only with "/m4lg casts" (M4LevelGuideDB.castChat), otherwise every spell would print one.
 
 local f = CreateFrame("Frame")
 local current
@@ -32,8 +33,10 @@ f:SetScript("OnEvent", function(_, event, unit, castGUID, spellID)
 			current.t0 = nil
 			table.insert(M4LevelGuideDB.casts, current)
 			if #M4LevelGuideDB.casts > 500 then table.remove(M4LevelGuideDB.casts, 1) end
-			print(("|cffe6b85cm4-levelguide|r cast: %s (%s) %s ms, %s"):format(tostring(current.name), tostring(current.spell),
-				tostring(current.castMs), current.result))
+			if M4LevelGuideDB.castChat then
+				print(("|cffe6b85cm4-levelguide|r cast: %s (%s) %s ms, %s"):format(tostring(current.name), tostring(current.spell),
+					tostring(current.castMs), current.result))
+			end
 			current = nil
 		end
 	end

@@ -1,6 +1,8 @@
 -- /m4lg session: the character's state as one text string for the planner website (copy with Ctrl+C there,
 -- paste on the site). Read-only, no game actions. The site plans the route and gives back a plan string
 -- (imported later with /m4lg plan).
+
+local _, ns = ...
 --
 -- Format "M4LG1:" .. base64(lines), every line "key=value":
 --   v  format version (1)
@@ -189,17 +191,19 @@ af:RegisterEvent("QUEST_TURNED_IN")
 af:RegisterEvent("QUEST_ACCEPTED")
 af:RegisterEvent("PLAYER_LEVEL_UP")
 af:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+-- timed for the lag recorder (Core.lua)
+local function timedStore() ns.Time("session:store", storeSession, false) end
 af:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LEAVING_WORLD" or event == "PLAYER_LOGOUT" then
 		storeSession(false)   -- only if the client still hands out real values
 	elseif event == "PLAYER_ENTERING_WORLD" then
-		C_Timer.After(4, function() storeSession(false) end)
+		C_Timer.After(4, timedStore)
 	else
 		-- the completed list lags a moment behind a turn-in
-		C_Timer.After(3, function() storeSession(false) end)
+		C_Timer.After(3, timedStore)
 	end
 end)
-C_Timer.NewTicker(120, function() storeSession(false) end)
+C_Timer.NewTicker(120, timedStore)
 
 M4LG_Session = function()
 	local ok, s, nd, nl, nt = storeSession(true)

@@ -4,6 +4,7 @@
 -- turn-in and level up, written to disk on /reload or logout. Not at logout itself: the client hands
 -- out empty values then (no completed quests, XP 0, no position).
 
+local _, ns = ...
 local f = CreateFrame("Frame")
 
 local function CompletedIDs()
@@ -88,5 +89,5 @@ f:SetScript("OnEvent", function(_, event)
 			print(("|cffe6b85cm4-levelguide|r: state of %s saved (%d completed quests)."):format(key, n))
 		end
 	end
-	C_Timer.After(3, run)
+	C_Timer.After(3, function() ns.Time("state:snapshot", run) end)
 end)

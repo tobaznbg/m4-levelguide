@@ -90,6 +90,8 @@ local function start()
 	nextKind()
 end
 
+M4LG_ReloadAt = GetTime()
+
 SLASH_M4LG1 = "/m4lg"
 SlashCmdList.M4LG = function(msg)
 	local cmd = (msg or ""):lower()
@@ -98,9 +100,35 @@ SlashCmdList.M4LG = function(msg)
 	elseif cmd:match("^guide") then M4LG_GuideCmd("guide")
 	elseif cmd:match("^skip") then M4LG_GuideCmd("skip")
 	elseif cmd:match("^back") then M4LG_GuideCmd("back")
+	elseif cmd:match("^maps") then M4LG_DumpMaps()
+	elseif cmd:match("^karte") or cmd:match("^map") then M4LG_MapRouteCmd()
+	elseif cmd:match("^cpu") then
+		-- which addons use the most CPU since the last /reload (needs "/console scriptProfile 1" + /reload;
+		-- profiling itself costs frame time: switch it off again with "/console scriptProfile 0" + /reload)
+		if not GetCVarBool("scriptProfile") then
+			print("|cff34c759m4lg|r: erst |cffffd100/console scriptProfile 1|r und |cffffd100/reload|r, ein paar Minuten spielen, dann /m4lg cpu")
+			return
+		end
+		UpdateAddOnCPUUsage()
+		local num = (C_AddOns and C_AddOns.GetNumAddOns or GetNumAddOns)()
+		local info = C_AddOns and C_AddOns.GetAddOnInfo or GetAddOnInfo
+		local list, total = {}, 0
+		for i = 1, num do
+			local ms = GetAddOnCPUUsage(i) or 0
+			if ms > 0 then list[#list + 1] = { (info(i)), ms }; total = total + ms end
+		end
+		table.sort(list, function(a, b) return a[2] > b[2] end)
+		print(("|cff34c759m4lg|r: CPU seit /reload (%.0f s), gesamt %.0f ms:"):format(GetTime() - (M4LG_ReloadAt or 0), total))
+		for i = 1, math.min(10, #list) do print(("  %d. %s  %.0f ms"):format(i, list[i][1], list[i][2])) end
+	elseif cmd:match("^casts") then
+		M4LevelGuideDB = M4LevelGuideDB or {}
+		M4LevelGuideDB.castChat = not M4LevelGuideDB.castChat or nil
+		print("|cff34c759m4lg|r: Zauber im Chat " .. (M4LevelGuideDB.castChat and "an" or "aus") .. " (aufgezeichnet wird immer).")
 	else
 		print("|cff34c759m4lg|r: /m4lg guide  – Schritt-Fenster an/aus;  /m4lg skip / back  – Schritt vor / zurück")
+		print("|cff34c759m4lg|r: /m4lg karte  – Route der nächsten Schritte auf der Weltkarte an/aus")
 		print("|cff34c759m4lg|r: /m4lg session  – Zustand als String für die Website (Planung)")
 		print("|cff34c759m4lg|r: /m4lg names  – Quest-, Gegenstands- und NPC-Namen in der Spielsprache abfragen und speichern")
+		print("|cff34c759m4lg|r: Entwicklung: /m4lg maps  – Kartendaten sichern;  /m4lg casts  – Zauber im Chat an/aus")
 	end
 end

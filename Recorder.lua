@@ -102,11 +102,22 @@ local function checkTaxi()
 		local d = taxiStart and round(now() - taxiStart, 0) or nil
 		local to = taxiTo or GetSubZoneText() or GetZoneText()
 		push({ e = "fly", from = taxiFrom, to = to, d = d })
+		-- the duration of this flight, for the next one on the same route (the guide shows the time left)
+		if taxiFrom and to and d and d > 5 then
+			M4LevelGuideDB.flightTimes = M4LevelGuideDB.flightTimes or {}
+			M4LevelGuideDB.flightTimes[taxiFrom .. " > " .. to] = d
+		end
 		fire("landed", taxiFrom, to)
 		taxiFrom, taxiTo, taxiStart = nil, nil, nil
 	end
 end
 ns.TaxiTo = function() return taxiTo end
+-- the flight under way: seconds since take-off and the known duration of this route (nil if never flown)
+ns.Flight = function()
+	if not (onTaxi and taxiStart) then return nil end
+	local known = taxiFrom and taxiTo and M4LevelGuideDB.flightTimes and M4LevelGuideDB.flightTimes[taxiFrom .. " > " .. taxiTo]
+	return now() - taxiStart, known, taxiTo
+end
 
 local function posTick()
 	if not rec then return end
@@ -128,11 +139,16 @@ local function npcID(guid)
 	if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
 end
 
+-- The client hands out "secret" values for other units in combat (health, sometimes more): comparing or
+-- doing math with one raises an error and taints the call - Blizzard's own nameplates broke from it. Every
+-- unit value is checked with issecretvalue before it is used; a secret one is simply not used.
+local function secret(v) return issecretvalue ~= nil and v ~= nil and issecretvalue(v) end
+
 local function noteLevel(unit)
 	local g = UnitGUID(unit)
-	if g and fights[g] ~= nil then
+	if g and not secret(g) and fights[g] ~= nil then
 		local l = UnitLevel(unit)
-		if l and l > 0 then levels[g] = l end
+		if l and not secret(l) and l > 0 then levels[g] = l end
 	end
 end
 
@@ -151,6 +167,7 @@ local function killed(guid)
 	fights[guid] = false
 	lastKillAt = now()
 	push({ e = "kill", id = npcID(guid), l = levels[guid], d = round(now() - t0, 1), pl = UnitLevel("player") })
+	if ns.onKill then pcall(ns.onKill, npcID(guid)) end   -- the guide: a place of a collect objective is done
 	levels[guid] = nil
 end
 
@@ -167,22 +184,56 @@ local function onCombatLog()
 end
 
 -- fallback when the combat log is closed to addons: hostile units we see (target, mouseover, nameplates)
--- that lose health while we are fighting them, and die untapped by others
+-- that we are fighting (on their threat list), and die untapped by others. Health is not looked at (a secret
+-- value in combat on this client); being on the unit's threat list while in combat says the fight is on.
 local function onUnitHealth(unit)
 	if not (unit == "target" or unit == "mouseover" or unit:sub(1, 9) == "nameplate") then return end
 	local g = UnitGUID(unit)
-	if not g then return end
+	if not g or secret(g) then return end
 	local f = fights[g]
 	if f == false then return end
-	if UnitIsDead(unit) then
-		if f and not UnitIsTapDenied(unit) then noteLevel(unit); killed(g) end
-	elseif f == nil and UnitAffectingCombat("player") and UnitCanAttack("player", unit)
-		and UnitHealth(unit) < UnitHealthMax(unit) and UnitThreatSituation("player", unit) ~= nil then
-		startFight(g)
-		noteLevel(unit)
-	elseif f then
+	local dead = UnitIsDead(unit)
+	if secret(dead) then return end
+	if dead then
+		local tapped = UnitIsTapDenied(unit)
+		if f and not secret(tapped) and not tapped then noteLevel(unit); killed(g) end
+	elseif f == nil then
+		local inCombat, hostile = UnitAffectingCombat("player"), UnitCanAttack("player", unit)
+		local threat = UnitThreatSituation("player", unit)
+		if inCombat and hostile and not secret(hostile) and threat ~= nil and not secret(threat) then
+			startFight(g)
+			noteLevel(unit)
+		end
+	else
 		noteLevel(unit)
 	end
+end
+
+-- The kill as the game reports it in chat: "%s stirbt, Ihr bekommt %d Erfahrung." (COMBATLOG_XPGAIN_FIRSTPERSON
+-- and its variants with rest bonus / group). 27.11.2026: no kill had ever been recorded - the combat log is closed
+-- and health / threat of a mob are secret in combat, so the fallback above never saw a fight start. The XP line
+-- comes for every kill that gives XP; the mob is the target when its name matches (then with NPC id, level and
+-- fight time when the fight was seen starting).
+local XP_KILL_PAT
+do
+	local g = COMBATLOG_XPGAIN_FIRSTPERSON
+	local after = g and g:match("^%%s([^,%%]+)")   -- " stirbt"
+	if after then XP_KILL_PAT = "^(.-)" .. after:gsub("%p", "%%%0") end
+end
+local function onXPMessage(msg)
+	if not (XP_KILL_PAT and msg) or secret(msg) then return end
+	local name = msg:match(XP_KILL_PAT)
+	if not name or now() - lastKillAt < 1 then return end   -- counted already (UNIT_HEALTH saw it die)
+	local guid
+	local g, n = UnitGUID("target"), UnitName("target")
+	if g and n and not secret(g) and not secret(n) and n == name and fights[g] ~= false then guid = g end
+	local t0 = guid and fights[guid]
+	if guid then fights[guid] = false end
+	lastKillAt = now()
+	push({ e = "kill", id = guid and npcID(guid), l = guid and levels[guid], d = t0 and round(now() - t0, 1) or nil,
+		pl = UnitLevel("player") })
+	if guid then levels[guid] = nil end
+	if ns.onKill then pcall(ns.onKill, guid and npcID(guid)) end
 end
 
 local function clearFights()
@@ -198,6 +249,12 @@ local function flushXP()
 	if pendingXP <= 0 then return end
 	local src = "other"
 	if now() - lastQuestAt < 2.5 then src = "quest" elseif now() - lastKillAt < 2.5 then src = "kill" end
+	-- XP from a fight that neither a turn-in nor a recognised kill explains (the chat line not matched): a kill
+	if src == "other" and (InCombatLockdown() or now() - (ns.combatEndAt or -100) < 3) then
+		src, lastKillAt = "kill", now()
+		push({ e = "kill", pl = UnitLevel("player") })
+		if ns.onKill then pcall(ns.onKill) end
+	end
 	push({ e = "xp", v = pendingXP, src = src })
 	pendingXP = 0
 end
@@ -216,6 +273,113 @@ local function onXP()
 	prevXP, prevMax, prevLevel = xp, mx, lvl
 end
 
+-- loot ---------------------------------------------------------------------------------------------------------
+-- Every corpse / object looted, with what it had: the drop chances of quest items (looted with the item / looted
+-- at all, per mob) come from these across all players - QuestieDB has none.
+--   { e = "loot", id = <npc or object id>, src = "npc" | "obj", items = "*11478:1,4306:2" }   (* quest item)
+-- once per corpse (GUID); an empty corpse too (items = "") - it counts as a loot without the item.
+local lootedGUIDs, lootedCount = {}, 0
+local function onLootOpened()
+	if not GetNumLootItems then return end
+	M4LevelGuideDB.lootDiag = M4LevelGuideDB.lootDiag or {}
+	local diag = M4LevelGuideDB.lootDiag
+	diag.opened = (diag.opened or 0) + 1
+	diag.sourceAPI = GetLootSourceInfo ~= nil
+	local bySource = {}   -- guid -> { "item:n", ... }
+	local loose = {}      -- items without a known source (no GetLootSourceInfo on this client)
+	for slot = 1, GetNumLootItems() do
+		local link = GetLootSlotLink and GetLootSlotLink(slot)
+		local itemID = link and not secret(link) and tonumber(link:match("item:(%d+)"))
+		local _, _, qty, _, _, _, isQuest = GetLootSlotInfo(slot)
+		if itemID then
+			local e = itemID .. ":" .. ((qty and not secret(qty)) and qty or 1)
+			if isQuest and not secret(isQuest) then table.insert(loose, 1, "*" .. e) else loose[#loose + 1] = e end
+		end
+		local src = GetLootSourceInfo and { GetLootSourceInfo(slot) } or {}
+		for i = 1, #src - 1, 2 do
+			local g = src[i]
+			if g and not secret(g) then
+				local t = bySource[g]
+				if not t then t = {}; bySource[g] = t end
+				if itemID then
+					local n = src[i + 1] or qty or 1
+					if secret(n) then n = 1 end
+					local e = itemID .. ":" .. n
+					if isQuest and not secret(isQuest) then table.insert(t, 1, "*" .. e) else t[#t + 1] = e end
+				end
+			end
+		end
+	end
+	-- no source known (the client has no GetLootSourceInfo, or only money / nothing in it): the target, when
+	-- dead, is the corpse - with all items of the window
+	local tg = UnitGUID("target")
+	if tg and not secret(tg) and not bySource[tg] and not next(bySource) then
+		local dead = UnitIsDead("target")
+		if not secret(dead) and dead then bySource[tg] = loose end
+	end
+	diag.lastItems = table.concat(loose, ",")
+	diag.lastSources = 0
+	for _ in pairs(bySource) do diag.lastSources = diag.lastSources + 1 end
+	for g, items in pairs(bySource) do
+		if not lootedGUIDs[g] then
+			lootedGUIDs[g] = true
+			lootedCount = lootedCount + 1
+			local kind, _, _, _, _, id = strsplit("-", g)
+			local src = (kind == "Creature" or kind == "Vehicle") and "npc" or (kind == "GameObject" and "obj") or nil
+			if src and id then
+				local s = table.concat(items, ",")
+				if #s > 120 then s = s:sub(1, 120):gsub(",[^,]*$", "") end
+				push({ e = "loot", id = tonumber(id), src = src, items = s })
+				-- kept locally too (like objLog): the app drops event kinds it does not know yet
+				M4LevelGuideDB.lootLog = M4LevelGuideDB.lootLog or {}
+				local ll = M4LevelGuideDB.lootLog
+				ll[#ll + 1] = { id = tonumber(id), src = src, items = s, at = date("%Y-%m-%d %H:%M:%S") }
+				if #ll > 5000 then table.remove(ll, 1) end
+			end
+		end
+	end
+	if lootedCount > 500 then wipe(lootedGUIDs); lootedCount = 0 end
+end
+
+-- quest times ----------------------------------------------------------------------------------------------------
+-- How long a quest takes, accept -> objectives done -> turned in, for the planner and the guide window:
+-- M4LevelGuideDB.questTimes["Realm-Name"][questID] = { a = accepted (server time), c = objectives done, t = turned
+-- in, on = seconds online while it was open and not done (not AFK; quests done side by side each count fully),
+-- con = on at "done" }. a is nil for quests taken before this was recorded.
+local QT_TICK = 5
+local function questTimes()
+	M4LevelGuideDB.questTimes = M4LevelGuideDB.questTimes or {}
+	local key = charKey()
+	local t = M4LevelGuideDB.questTimes[key]
+	if not t then t = {}; M4LevelGuideDB.questTimes[key] = t end
+	return t
+end
+local function qtEntry(q, create)
+	local t = questTimes()
+	local e = t[q]
+	if not e and create then e = { on = 0 }; t[q] = e end
+	return e
+end
+local function qtDone(q)
+	local e = qtEntry(q, true)
+	if not e.c then e.c, e.con = GetServerTime(), e.on end
+end
+local function qtTick()
+	if UnitIsAFK("player") then return end
+	for q, e in pairs(questTimes()) do
+		if not e.c and not e.t then
+			if C_QuestLog.GetLogIndexForQuestID(q) then e.on = (e.on or 0) + QT_TICK
+			elseif not e.gone then e.gone = GetServerTime() end   -- abandoned
+		end
+	end
+end
+-- for the guide window: seconds online so far (or until done), done?, accept time known?
+ns.QuestTime = function(q)
+	local e = q and qtEntry(q)
+	if not e then return end
+	return e.c and e.con or e.on, e.c ~= nil, e.a ~= nil
+end
+
 -- quests -------------------------------------------------------------------------------------------------------
 local have = {}   -- have[questID][objectiveIndex] = numFulfilled
 local function scanLog(silent)
@@ -228,10 +392,22 @@ local function scanLog(silent)
 			for k, o in ipairs(C_QuestLog.GetQuestObjectives(q) or {}) do
 				local n = o.numFulfilled or (o.finished and 1 or 0)
 				if h[k] and n > h[k] and not silent then
-					push({ e = "qp", q = q, o = k, h = n, n = o.numRequired })
+					-- where it happened (our own data instead of Questie's): the player's place, the objective's
+					-- type and text, the target / the object under the mouse (a looted chest, a read tablet)
+					local m, x, y = playerPos()
+					local what = UnitName("target") or (GameTooltipTextLeft1 and GameTooltip:IsShown() and GameTooltipTextLeft1:GetText()) or nil
+					if what and issecretvalue and issecretvalue(what) then what = nil end
+					push({ e = "qp", q = q, o = k, h = n, n = o.numRequired,
+						m = m, x = x and round(x, 4), y = y and round(y, 4), ot = o.type, what = what })
+					M4LevelGuideDB.objLog = M4LevelGuideDB.objLog or {}
+					local log = M4LevelGuideDB.objLog
+					log[#log + 1] = { q = q, o = k, h = n, n = o.numRequired, type = o.type, text = o.text,
+						m = m, x = x and round(x, 4), y = y and round(y, 4), what = what, at = date("%Y-%m-%d %H:%M:%S") }
+					if #log > 5000 then table.remove(log, 1) end
 				end
 				h[k] = n
 			end
+			if C_QuestLog.IsComplete(q) then qtDone(q) else qtEntry(q, true) end
 		end
 	end
 end
@@ -297,13 +473,25 @@ handlers.PLAYER_LOGIN = function()
 	onTaxi = UnitOnTaxi("player") and true or false
 	C_Timer.After(5, function() scanLog(true) end)
 	C_Timer.NewTicker(5, posTick)
+	C_Timer.NewTicker(QT_TICK, function() pcall(qtTick) end)
 end
 handlers.COMBAT_LOG_EVENT_UNFILTERED = safeCombatLog
 handlers.UNIT_HEALTH = onUnitHealth
 handlers.PLAYER_TARGET_CHANGED = function() noteLevel("target") end
 handlers.UPDATE_MOUSEOVER_UNIT = function() noteLevel("mouseover") end
-handlers.PLAYER_REGEN_DISABLED = function() endEat() end
-handlers.PLAYER_REGEN_ENABLED = function() C_Timer.After(5, clearFights) end
+handlers.PLAYER_REGEN_DISABLED = function()
+	endEat()
+	-- the fight starts: the target is the mob (for the fight time; its GUID is not secret out of combat a moment ago)
+	local g = UnitGUID("target")
+	local can = g and UnitCanAttack("player", "target")
+	if g and not secret(g) and not secret(can) and can then startFight(g) end
+end
+handlers.CHAT_MSG_COMBAT_XP_GAIN = onXPMessage
+handlers.LOOT_OPENED = function()
+	local ok, err = pcall(onLootOpened)
+	if not ok then M4LevelGuideDB.lootDiag = M4LevelGuideDB.lootDiag or {}; M4LevelGuideDB.lootDiag.err = tostring(err) end
+end
+handlers.PLAYER_REGEN_ENABLED = function() ns.combatEndAt = now(); C_Timer.After(5, clearFights) end
 handlers.PLAYER_XP_UPDATE = onXP
 handlers.PLAYER_LEVEL_UP = function(level)
 	push({ e = "lvl", l = level })
@@ -312,6 +500,8 @@ handlers.QUEST_ACCEPTED = function(a, b)
 	local q = (b and b > 0) and b or a
 	if not q or q <= 0 then return end
 	push({ e = "qa", q = q })
+	local e = qtEntry(q, true)
+	e.a, e.on, e.c, e.con, e.t, e.gone = GetServerTime(), 0, nil, nil, nil, nil
 	have[q] = nil
 	C_Timer.After(1, function() scanLog(true) end)
 end
@@ -322,7 +512,12 @@ handlers.QUEST_LOG_UPDATE = function()
 end
 handlers.QUEST_TURNED_IN = function(q, xp)
 	lastQuestAt = now()
-	push({ e = "qt", q = q, xp = xp })
+	qtDone(q)
+	local qe = qtEntry(q, true)
+	qe.t = GetServerTime()
+	-- with the quest's time: online seconds until its objectives were done, and until now (only when the accept
+	-- was recorded - else they are partial)
+	push({ e = "qt", q = q, xp = xp, con = qe.a and qe.con or nil, on = qe.a and qe.on or nil })
 	have[q] = nil
 end
 handlers.TAXIMAP_OPENED = function()
@@ -341,8 +536,10 @@ handlers.TAXIMAP_OPENED = function()
 end
 handlers.PLAYER_CONTROL_LOST = function() C_Timer.After(1, checkTaxi) end
 handlers.PLAYER_CONTROL_GAINED = function() C_Timer.After(0.5, checkTaxi) end
+-- ways back to the inn: the hearthstone and the shaman's Astral Recall (same bind, own cooldown)
+local HEARTH_SPELLS = { [8690] = true, [556] = true }
 handlers.UNIT_SPELLCAST_SUCCEEDED = function(unit, _, spellID)
-	if unit == "player" and spellID == 8690 then
+	if unit == "player" and HEARTH_SPELLS[spellID] then
 		push({ e = "hearth", to = GetBindLocation() })
 		fire("hearth")
 	end
@@ -373,7 +570,7 @@ for ev in pairs(handlers) do
 end
 f:SetScript("OnEvent", function(_, ev, ...)
 	local h = handlers[ev]
-	if h then h(...) end
+	if h then ns.Time("rec:" .. ev, h, ...) end
 end)
 
 -- the destination the player clicked on the flight map
