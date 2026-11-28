@@ -569,8 +569,9 @@ end
 -- A sword on the nameplate of a mob to be killed for a quest, a bag on one that drops a quest item - as long as
 -- that objective is open in the quest log (to do without Questie). The plan carries the mobs of its quests
 -- (plan.mobs = { npc, quest, kind, ... }, kind 1 kill / 2 drop; planner from QuestieDB).
--- Questie's symbols (copied into Icons/, so they stay when Questie is gone)
-local PLATE_ICON = { [1] = "Interface\\AddOns\\m4-levelguide\\Icons\\slay.blp", [2] = "Interface\\AddOns\\m4-levelguide\\Icons\\loot.blp" }
+-- the game's own textures (no third-party art in the addon): skull raid marker = kill, bag icon (border trimmed) = loot
+local PLATE_ICON = { [1] = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8", [2] = "Interface\\Icons\\INV_Misc_Bag_10" }
+local PLATE_COORD = { [1] = { 0, 1, 0, 1 }, [2] = { 0.08, 0.92, 0.08, 0.92 } }
 local PLATE_SIZE, PLATE_X, PLATE_Y = 16, -17, -7   -- as Questie (nameplateX / nameplateY defaults)
 local plateMobs   -- npc id -> { { q, kind, item }, ... }
 local function isSecret(v) return issecretvalue ~= nil and v ~= nil and issecretvalue(v) end
@@ -724,6 +725,7 @@ local function updatePlate(unit)
 		plate.m4lgQuestIcon = holder
 	end
 	holder.tex:SetTexture(PLATE_ICON[kind])
+	holder.tex:SetTexCoord(unpack(PLATE_COORD[kind] or PLATE_COORD[1]))
 	local pct, corpses, fromAll
 	if kind == 2 then pct, corpses, fromAll = dropChance(npc, kindQ, kindItem) end
 	-- white: from all players, grey: only from own loot so far

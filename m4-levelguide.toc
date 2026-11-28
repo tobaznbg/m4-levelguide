@@ -2,7 +2,7 @@
 ## Title: m4-levelguide
 ## Notes: Leveling navigator: step guide from the companion plan, recorder, session for the planner website.
 ## Author: fynix
-## Version: 0.6.4
+## Version: 0.6.5
 ## SavedVariables: M4LevelGuideDB
 ## OptionalDeps: m4-levelguide_Data
 
