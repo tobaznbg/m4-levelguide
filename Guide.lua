@@ -17,7 +17,7 @@ local KILL_SPOT_YD = 45   -- a kill while collecting marks the nearest place wit
 local SHOW_ARROW = false   -- the direction arrow in the window (the minimap route replaces it)
 local visitedPts, visitedFor = {}, nil
 local KIND = { grind = "Mobs töten", accept = "Annehmen", objective = "Ziele erledigen", turnin = "Abgeben", travel = "Laufen",
-	fly = "Fliegen", hearth = "Ruhestein", learn = "Flugpunkt lernen" }
+	fly = "Fliegen", hearth = "Ruhestein", learn = "Flugpunkt lernen", abandon = "Quest abbrechen" }
 local MOVE = { travel = true, fly = true, hearth = true }
 
 local plan, steps, G
@@ -68,7 +68,8 @@ local function stateDone(s)
 	if s.k == "accept" then return s.q and (flagged(s.q) or inLog(s.q))
 	elseif s.k == "objective" then return s.q and (flagged(s.q) or objectivesDone(s.q))
 	elseif s.k == "turnin" then return s.q and flagged(s.q)
-	elseif s.k == "learn" then return knowsTaxi(s) end
+	elseif s.k == "learn" then return knowsTaxi(s)
+	elseif s.k == "abandon" then return s.q and not inLog(s.q) end   -- the planner frees the quest log: done once it is gone
 	return false
 end
 
