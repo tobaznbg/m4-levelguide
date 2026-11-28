@@ -102,6 +102,7 @@ SlashCmdList.M4LG = function(msg)
 	elseif cmd:match("^skip") then M4LG_GuideCmd("skip")
 	elseif cmd:match("^back") then M4LG_GuideCmd("back")
 	elseif cmd:match("^maps") then M4LG_DumpMaps()
+	elseif cmd:match("^rec") then M4LG_RecCmd(cmd:match("^rec%s+(%a+)"))
 	elseif cmd:match("^karte") or cmd:match("^map") then M4LG_MapRouteCmd()
 	elseif cmd:match("^cpu") then
 		-- which addons use the most CPU since the last /reload (needs "/console scriptProfile 1" + /reload;
@@ -131,6 +132,7 @@ SlashCmdList.M4LG = function(msg)
 		print("|cff34c759m4lg|r: /m4lg karte  – Route der nächsten Schritte auf der Weltkarte an/aus")
 		print("|cff34c759m4lg|r: /m4lg session  – Zustand als String für die Website (Planung)")
 		print("|cff34c759m4lg|r: /m4lg names  – Quest-, Gegenstands- und NPC-Namen in der Spielsprache abfragen und speichern")
+		print("|cff34c759m4lg|r: /m4lg rec full | basic  – wie viel der Recorder aufzeichnet (Standard full)")
 		print("|cff34c759m4lg|r: Entwicklung: /m4lg maps  – Kartendaten sichern;  /m4lg casts  – Zauber im Chat an/aus")
 	end
 end
