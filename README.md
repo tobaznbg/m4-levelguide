@@ -10,6 +10,8 @@ addon. Do not download the source code.
 ## Use
 
 - `/m4lg guide` step window (arrow, distance, objectives, next steps), `/m4lg skip`, `/m4lg back`
+- several guides (level guides, dungeon pre-quest guides - the ones active on the website): pick one with the
+  "Guide: ..." button in the step window or `/m4lg guides` (`/m4lg guides 2`); progress is kept per guide
 - Steps tick off on their own: accepting, turning in, flights, hearthstone, learning flight points
 - `/m4lg session` shows the state string (normally the companion picks it up after `/reload`)
 

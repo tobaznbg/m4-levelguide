@@ -320,10 +320,10 @@ end
 
 -- the current step's way and destination in world coordinates (only when the step changes)
 local function buildMinimap()
-	local steps, idx
-	if ns.GuideState then steps, idx = ns.GuideState() end
+	local steps, idx, pid
+	if ns.GuideState then steps, idx, pid = ns.GuideState() end
 	local on = not (M4LevelGuideDB and M4LevelGuideDB.noMapRoute)
-	local key = tostring(on) .. ":" .. tostring(idx) .. ":" .. tostring(steps and #steps)
+	local key = tostring(on) .. ":" .. tostring(pid) .. ":" .. tostring(idx) .. ":" .. tostring(steps and #steps)
 	if key == lastMiniKey then return end
 	lastMiniKey, lastPlace = key, nil
 	wipe(miniPath)
@@ -507,9 +507,9 @@ local function update()
 	scale = WorldMapFrame.ScrollContainer.GetCanvasScale and WorldMapFrame.ScrollContainer:GetCanvasScale() or 1
 	if not scale or scale <= 0 then scale = 1 end
 	shownMap = WorldMapFrame:GetMapID()
-	local _, idx
-	if ns.GuideState then _, idx = ns.GuideState() end
-	local key = table.concat({ tostring(shownMap), tostring(idx), math.floor(W), math.floor(H),
+	local _, idx, pid
+	if ns.GuideState then _, idx, pid = ns.GuideState() end
+	local key = table.concat({ tostring(shownMap), tostring(pid), tostring(idx), math.floor(W), math.floor(H),
 		math.floor(scale * 10), tostring(M4LevelGuideDB and M4LevelGuideDB.noMapRoute) }, ":")
 	if key == lastKey then return end
 	lastKey = key
@@ -580,7 +580,8 @@ local function isSecret(v) return issecretvalue ~= nil and v ~= nil and issecret
 local function mobsOfPlan()
 	if plateMobs then return plateMobs end
 	plateMobs = {}
-	local plan = M4LevelGuideData and M4LevelGuideData.plan
+	-- the guide shown (several guides: each has its own mobs)
+	local plan = (ns.CurrentPlan and ns.CurrentPlan()) or (M4LevelGuideData and M4LevelGuideData.plan)
 	local list, step = plan and plan.mobs2, 4
 	if type(list) ~= "table" then list, step = plan and plan.mobs, 3 end
 	if type(list) == "table" then
@@ -646,7 +647,8 @@ local planDrops, ownDrops, ownSeen
 local function dropChance(npc, q, item)
 	if not planDrops then
 		planDrops = {}
-		local list = M4LevelGuideData and M4LevelGuideData.plan and M4LevelGuideData.plan.drops
+		local plan = (ns.CurrentPlan and ns.CurrentPlan()) or (M4LevelGuideData and M4LevelGuideData.plan)
+		local list = plan and plan.drops
 		if type(list) == "table" then
 			for i = 1, #list - 3, 4 do planDrops[list[i] .. ":" .. list[i + 1]] = { list[i + 2], list[i + 3] } end
 		end
@@ -741,6 +743,14 @@ local function updateAllPlates()
 		local unit = plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit)
 		if unit then updatePlate(unit) end
 	end
+end
+
+-- another guide chosen: its mobs and drop chances, the route drawn anew
+if ns.On then
+	ns.On("guide", function()
+		plateMobs, planDrops = nil, nil
+		pcall(updateAllPlates)
+	end)
 end
 
 local plateFrame = CreateFrame("Frame")

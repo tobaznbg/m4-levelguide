@@ -3,7 +3,10 @@
 -- step at a time, with an arrow to the next waypoint. Steps tick off by themselves (quest accepted / objectives
 -- done / turned in, arrived, landed, hearthed, flight map opened); steps already done are skipped.
 -- Works without the data addon (then it only says that there is no plan).
--- Window position and the current step live in M4LevelGuideDB.guide.
+-- Several guides (CONTRACT section 2: plan + plan.guides, the guides active on the website): one is shown, chosen
+-- in the window ("Guide: ..." button) or with /m4lg guides; progress is kept per guide.
+-- Window position, the chosen guide (sel) and the progress live in M4LevelGuideDB.guide (idx / delta / stepSpent
+-- of the guide shown, prog[id] of the others).
 
 local ADDON, ns = ...
 
@@ -18,11 +21,12 @@ local KIND = { grind = "Mobs töten", accept = "Annehmen", objective = "Ziele er
 local MOVE = { travel = true, fly = true, hearth = true }
 
 local plan, steps, G
+local guides = {}       -- the guides of this character from the data addon (plan, then plan.guides)
 local wp = 1            -- index of the next path waypoint (1-based pair index) of the current step
 local hold = false      -- stepped back by hand: the current step is not skipped automatically
 local offSince          -- since when the plan does not fit (GetTime), nil when it fits
 local doneQ = {}        -- quests turned in this session (IsQuestFlaggedCompleted can lag behind)
-local win, refresh
+local win, refresh, goalText, selectGuide, toggleMenu
 
 -- quest state ---------------------------------------------------------------------------------------------
 local function flagged(q)
@@ -578,7 +582,7 @@ end
 
 local function build()
 	win = CreateFrame("Frame", "M4LGGuideFrame", UIParent, "BackdropTemplate")
-	win:SetSize(320, 262)
+	win:SetSize(320, 284)
 	win:SetFrameStrata("MEDIUM")
 	win:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
 		edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
@@ -631,6 +635,13 @@ local function build()
 	end
 	btn(">", -10, function() if steps then setIndex(G.idx + 1, "skip") end end)
 	btn("<", -38, function() if steps then setIndex(G.idx - 1, "back") end end)
+	-- the guide shown; a click lists the character's guides to pick another one
+	local gb = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+	gb:SetSize(220, 20); gb:SetPoint("BOTTOMLEFT", 10, 8)
+	gb:SetScript("OnClick", function() toggleMenu() end)
+	local gt = gb:GetFontString()
+	if gt then gt:SetPoint("LEFT", 8, 0); gt:SetPoint("RIGHT", -8, 0); gt:SetJustifyH("LEFT"); gt:SetWordWrap(false) end
+	win.guideBtn = gb
 
 	local acc, accText = 0, 0
 	local function tick(_, el)
@@ -805,12 +816,23 @@ local function planStamp()
 	return y and ("%s.%s. %s:%s"):format(d, mo, h, mi) or "ohne Datum"
 end
 
+-- "Ziel: Stufe 60 · " / "Ziel: Vorquests Zul'Farrak · "
+goalText = function()
+	if plan.targetLevel then return "Ziel: Stufe " .. plan.targetLevel .. " · " end
+	if plan.dungeon then return "Ziel: Vorquests " .. plan.dungeon .. " · " end
+	return ""
+end
+
 refresh = function()
 	if not win then return end
+	if win.guideBtn then
+		win.guideBtn:SetText(plan and ("Guide: " .. tostring(plan.name or (plan.targetLevel and ("Stufe " .. plan.targetLevel)) or "Plan")) or "Guide: –")
+		win.guideBtn:SetShown(#guides > 0)
+	end
 	if not steps then
 		win.head:SetText("m4-levelguide")
 		win.name:SetText("Kein Plan geladen")
-		win.npc:SetText('Auf der Website planen, "An Companion senden", dann /reload.')
+		win.npc:SetText('Auf der Website planen, Guide "Im Spiel aktivieren", dann /reload.')
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText(""); win.timing:SetText("")
 		win.xp:SetText(xpLine())
 		win.arrow:Hide(); win.dist:SetText("")
@@ -819,8 +841,8 @@ refresh = function()
 	local s = steps[G.idx]
 	if not s then
 		win.head:SetText(("Schritt %d/%d"):format(#steps, #steps))
-		win.name:SetText("Plan fertig")
-		win.npc:SetText((plan.targetLevel and ("Ziel: Stufe " .. plan.targetLevel .. " · ") or "") .. "Plan vom " .. planStamp())
+		win.name:SetText(plan.kind == "dungeon" and ("Guide fertig – " .. tostring(plan.dungeon or "Dungeon") .. " kann kommen") or "Plan fertig")
+		win.npc:SetText(goalText() .. "Plan vom " .. planStamp())
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText("")
 		win.xp:SetText(xpLine())
 		local d = G.delta or 0
@@ -854,8 +876,12 @@ refresh = function()
 	local rest = 0
 	for j = G.idx, #steps do rest = rest + (tonumber(steps[j].s) or 0) end
 	local pl = plannedLevel(G.idx)
-	win.rest:SetText(("Rest ca. %s bis Stufe %s%s"):format(fmtTime(rest), tostring(plan.targetLevel or "?"),
-		pl and (" · Plan hier: Stufe " .. pl) or ""))
+	if plan.targetLevel then
+		win.rest:SetText(("Rest ca. %s bis Stufe %s%s"):format(fmtTime(rest), tostring(plan.targetLevel),
+			pl and (" · Plan hier: Stufe " .. pl) or ""))
+	else
+		win.rest:SetText(("Rest ca. %s · %s"):format(fmtTime(rest), plan.dungeon and ("Ziel: Eingang " .. plan.dungeon) or (plan.name or "Ziel")))
+	end
 	win.xp:SetText(xpLine())
 	if naHint and naStep == G.idx then
 		win.hint:SetText(naHint)
@@ -878,24 +904,127 @@ local function show(on)
 	end
 end
 
+-- guides -------------------------------------------------------------------------------------------------------
+-- "Stufe bis 60" / "Dungeon-Vorquests"
+local function kindText(g)
+	if g.kind == "dungeon" then return "Dungeon-Vorquests" end
+	if g.kind == "goal" then return "Quest-Ziel" end
+	return "Stufe bis " .. tostring(g.targetLevel or 60)
+end
+
+-- progress of a guide: the one shown lives in G.idx / G.delta / G.stepSpent, the others in G.prog[id]
+local function guideStep(g)
+	if G.planId == g.id then return G.idx or 1 end
+	local p = G.prog and G.prog[g.id]
+	return p and p.idx or 1
+end
+
+-- the guides of this character in the data addon: plan, then plan.guides (each a plan of its own)
+local function collect(data)
+	local out = {}
+	local p = data and data.plan
+	if type(p) ~= "table" then return out end
+	local me = UnitName("player")
+	local function add(g)
+		if type(g) ~= "table" or type(g.steps) ~= "table" or #g.steps == 0 or not g.id then return end
+		-- the data addon holds the plans of one character: another one logged in gets no guide
+		local pc = type(g.char) == "string" and g.char:match("([^-]+)$")
+		if pc and me and pc ~= me then return end
+		out[#out + 1] = g
+	end
+	add(p)
+	if type(p.guides) == "table" then for _, g in ipairs(p.guides) do add(g) end end
+	return out
+end
+
+local PROG_KEEP = 30
+-- show guide g: the progress of the one shown so far is put away, g's own comes back (a guide never shown starts
+-- at step 1; steps already done are passed over by advance())
+selectGuide = function(g, byHand)
+	if not g then return end
+	G.prog = G.prog or {}
+	if G.planId and G.planId ~= g.id then
+		G.prog[G.planId] = { idx = G.idx, delta = G.delta, spent = G.stepSpent, at = time() }
+	end
+	if G.planId ~= g.id then
+		local p = G.prog[g.id]
+		G.planId, G.idx, G.delta, G.stepSpent = g.id, p and p.idx or 1, p and p.delta or 0, p and p.spent or 0
+		G.prog[g.id] = nil
+		if not p then G.shown = true end
+	end
+	-- the progress of at most PROG_KEEP other guides is kept (oldest first out)
+	local n, oldest = 0, nil
+	for id, p in pairs(G.prog) do
+		n = n + 1
+		if not oldest or (p.at or 0) < (G.prog[oldest].at or 0) then oldest = id end
+	end
+	if n > PROG_KEEP and oldest then G.prog[oldest] = nil end
+	if byHand then G.sel = g.id end
+	plan, steps = g, g.steps
+	G.idx = math.max(1, math.min(tonumber(G.idx) or 1, #steps + 1))
+	hold, offSince, naHint, naStep, visitedFor = false, nil, nil, nil, nil
+	advance()
+	if steps[G.idx] then nearestWaypoint(steps[G.idx]) end
+	if ns.Fire then ns.Fire("guide", g.id) end
+	if refresh then refresh() end
+end
+
+-- the list of guides above the window's guide button
+local menu
+toggleMenu = function()
+	if menu and menu:IsShown() then menu:Hide(); return end
+	if not win or #guides == 0 then return end
+	if not menu then
+		menu = CreateFrame("Frame", nil, win, "BackdropTemplate")
+		menu:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
+			edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+		menu:SetBackdropColor(0, 0, 0, 0.95)
+		menu:SetFrameStrata("DIALOG")
+		menu:EnableMouse(true)
+		menu.rows = {}
+	end
+	menu:ClearAllPoints()
+	menu:SetPoint("BOTTOMLEFT", win.guideBtn, "TOPLEFT", -4, 2)
+	for i, g in ipairs(guides) do
+		local r = menu.rows[i]
+		if not r then
+			r = CreateFrame("Button", nil, menu)
+			r:SetSize(292, 30)
+			r:SetPoint("TOPLEFT", 8, -8 - (i - 1) * 32)
+			r:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight", "ADD")
+			r.t = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+			r.t:SetPoint("TOPLEFT", 4, -2); r.t:SetWidth(284); r.t:SetJustifyH("LEFT"); r.t:SetWordWrap(false)
+			r.s = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+			r.s:SetPoint("TOPLEFT", 4, -17); r.s:SetWidth(284); r.s:SetJustifyH("LEFT"); r.s:SetWordWrap(false)
+			menu.rows[i] = r
+		end
+		local cur = plan and plan.id == g.id
+		r.t:SetText((cur and "|cff34c759" or "") .. tostring(g.name or g.id) .. (cur and "|r" or ""))
+		r.s:SetText(("%s · Schritt %d/%d"):format(kindText(g), math.min(guideStep(g), #g.steps), #g.steps))
+		r:SetScript("OnClick", function() menu:Hide(); selectGuide(g, true) end)
+		r:Show()
+	end
+	for i = #guides + 1, #menu.rows do menu.rows[i]:Hide() end
+	menu:SetSize(308, 16 + #guides * 32)
+	menu:Show()
+end
+
 -- start --------------------------------------------------------------------------------------------------------
 local function load()
 	quietUntil = GetTime() + 5   -- steps already done are passed over now: no sound for them
 	M4LevelGuideDB = M4LevelGuideDB or {}
 	M4LevelGuideDB.guide = M4LevelGuideDB.guide or {}
 	G = M4LevelGuideDB.guide
-	local data = M4LevelGuideData
-	plan = data and data.plan
-	-- the data addon holds the plan of one character: another one logged in gets no guide
-	local pc, me = plan and type(plan.char) == "string" and plan.char:match("([^-]+)$"), UnitName("player")
-	if pc and me and pc ~= me then plan = nil end
-	steps = plan and type(plan.steps) == "table" and #plan.steps > 0 and plan.steps or nil
-	if steps then
-		if G.planId ~= plan.id then G.planId, G.idx, G.shown, G.delta, G.stepSpent = plan.id, 1, true, 0, 0 end
-		G.idx = math.max(1, math.min(tonumber(G.idx) or 1, #steps + 1))
+	guides = collect(M4LevelGuideData)
+	plan, steps = nil, nil
+	-- the guide picked last (G.sel), else the one shown before (G.planId), else the first
+	local pick
+	for _, g in ipairs(guides) do if g.id == G.sel then pick = g end end
+	if not pick then for _, g in ipairs(guides) do if g.id == G.planId then pick = g end end end
+	pick = pick or guides[1]
+	if pick then
 		if G.shown == nil then G.shown = true end
-		advance()
-		if steps[G.idx] then nearestWaypoint(steps[G.idx]) end
+		selectGuide(pick)
 	end
 	if G.shown and steps then show(true) end
 end
@@ -941,11 +1070,34 @@ if ns.On then
 end
 
 -- for the map route (MapRoute.lua): the plan's steps and the current step
-ns.GuideState = function() return steps, G and G.idx end
+ns.GuideState = function() return steps, G and G.idx, plan and plan.id end
+-- the guide shown (MapRoute.lua: its mobs and drop chances for the nameplates)
+ns.CurrentPlan = function() return plan end
 
--- /m4lg guide | skip | back (dispatcher in Names.lua)
-M4LG_GuideCmd = function(cmd)
+-- /m4lg guide | skip | back | guides [n] (dispatcher in Names.lua)
+M4LG_GuideCmd = function(cmd, arg)
 	if not G then load() end
+	if cmd == "guides" then
+		if #guides == 0 then
+			print("|cff34c759m4lg|r: keine Guides geladen – auf der Website einen Guide aktivieren, dann /reload.")
+			return
+		end
+		local n = tonumber(arg)
+		if n and guides[n] then
+			selectGuide(guides[n], true)
+			show(true)
+			print(("|cff34c759m4lg|r: Guide %d: %s"):format(n, tostring(guides[n].name or guides[n].id)))
+			return
+		end
+		print("|cff34c759m4lg|r: Guides (wählen mit /m4lg guides <Nummer> oder im Schritt-Fenster):")
+		for i, g in ipairs(guides) do
+			print(("  %s%d. %s|r – %s, Schritt %d/%d"):format(plan and plan.id == g.id and "|cff34c759" or "|cffffffff", i,
+				tostring(g.name or g.id), kindText(g), math.min(guideStep(g), #g.steps), #g.steps))
+		end
+		show(true)
+		toggleMenu()
+		return
+	end
 	if cmd == "guide" then
 		show(not G.shown)
 		if not steps then print("|cff34c759m4lg|r: kein Plan geladen (Daten-Addon m4-levelguide_Data fehlt oder leer).") end
