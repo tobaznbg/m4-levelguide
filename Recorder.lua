@@ -4,7 +4,8 @@
 -- Sparse: no OnUpdate. Positions every 5 s while moving; a 1 s ticker only while in combat, a 2 s ticker only while
 -- regenerating after a fight; NPC sightings at most once per NPC, place and 10 minutes.
 -- Nothing outside the game and no chat text is recorded. M4LevelGuideDB.recLevel = "basic" leaves out the world
--- survey (NPC sightings, respawns, offered quests) and gold / talents ("full" is the default).
+-- survey (NPC sightings, respawns, offered quests) and gold / talents. A new installation chooses in the consent
+-- window (Consent.lua), older ones are "full".
 -- Other addon files subscribe to "landed", "hearth", "taximap" through ns.On(name, fn).
 
 local ADDON, ns = ...
@@ -31,13 +32,17 @@ local function round(v, n)
 	return math.floor(v * m + 0.5) / m
 end
 
--- "full" (default) or "basic": what a later consent switch can turn down (basic: no world survey, no texts / catalog)
+-- "full" or "basic": the answer of the consent window (Consent.lua; installations from before it: full).
+-- basic: no world survey, no texts / catalog
 local BASIC_DROP = { npc = true, resp = true, qo = true, qd = true, qtx = true, item = true, npcd = true, gos = true,
 	role = true, vend = true, train = true, fp = true, objd = true, gold = true, rep = true }
 local LOC = GetLocale and GetLocale() or "?"   -- the client's language: on "in" and on every event with names / texts
 ns.Loc = LOC
 local function recLevel()
-	local l = M4LevelGuideDB and M4LevelGuideDB.recLevel
+	local db = M4LevelGuideDB
+	local l = db and db.recLevel
+	-- a new installation that has not answered the question yet (Consent.lua): basic until it does
+	if l == nil and db and db.recAsk then return "basic" end
 	return l == "basic" and "basic" or "full"
 end
 ns.RecLevel = recLevel
@@ -1124,7 +1129,8 @@ ns.Where, ns.Secret, ns.Open, ns.GuidKind, ns.UnitCls, ns.Round = where, secret,
 -- /m4lg rec [full|basic] (dispatcher in Names.lua)
 M4LG_RecCmd = function(arg)
 	M4LevelGuideDB = M4LevelGuideDB or {}
-	if arg == "basic" or arg == "full" then M4LevelGuideDB.recLevel = arg end
+	if arg == "basic" or arg == "full" then M4LevelGuideDB.recLevel = arg; M4LevelGuideDB.recAsk = nil end
+	if arg == "ask" and M4LG_ConsentAsk then M4LG_ConsentAsk(); return end
 	if arg == "resend" then M4LevelGuideDB.recSent = nil; print("|cff34c759m4lg|r: Texte/Katalog werden neu gesendet.") end
 	print("|cff34c759m4lg|r: Aufzeichnung " .. recLevel() .. " (/m4lg rec full | basic)")
 end

@@ -132,7 +132,7 @@ SlashCmdList.M4LG = function(msg)
 		print("|cff34c759m4lg|r: /m4lg karte  – Route der nächsten Schritte auf der Weltkarte an/aus")
 		print("|cff34c759m4lg|r: /m4lg session  – Zustand als String für die Website (Planung)")
 		print("|cff34c759m4lg|r: /m4lg names  – Quest-, Gegenstands- und NPC-Namen in der Spielsprache abfragen und speichern")
-		print("|cff34c759m4lg|r: /m4lg rec full | basic  – wie viel der Recorder aufzeichnet (Standard full)")
+		print("|cff34c759m4lg|r: /m4lg rec full | basic  – wie viel der Recorder aufzeichnet (rec ask zeigt die Frage noch einmal)")
 		print("|cff34c759m4lg|r: Entwicklung: /m4lg maps  – Kartendaten sichern;  /m4lg casts  – Zauber im Chat an/aus")
 	end
 end
