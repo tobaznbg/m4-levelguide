@@ -12,6 +12,7 @@ local _, ns = ...
 --   d  completed quests       ascending ids as differences, base 36, comma separated
 --   l  quest log              id:complete(0/1):have/need,have/need..;id:...
 --   t  known flight points    TaxiNodes ids, base 36 (empty: never seen a flight master since this version)
+--   tc continents whose flight map was seen   uiMap ids 1414 / 1415, comma separated (0.9.2+)
 --   m  money (copper), s  date
 
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -60,42 +61,133 @@ local function questLog()
 	return table.concat(out, ";"), #out
 end
 
--- flight points: whenever a flight master's map is open, the ones you know are kept per character
+-- flight points, kept per character in M4LevelGuideDB.taxi[charKey] = { [nodeID] = true }:
+--   * every flight map that opens: all known nodes of it (the game shows only the continent the player is on)
+--   * every "new flight path discovered" message (UI_INFO_MESSAGE / CHAT_MSG_SYSTEM with ERR_NEWTAXIPATH): the flight
+--     point nearest to the player (TaxiNodes.lua: generated table node -> continent map x / y), at once - before
+--     0.9.2 a point learned without opening the map afterwards (Everlook, Hyjal, the Eastern Kingdoms) was missing
+-- M4LevelGuideDB.taxiMaps[charKey] = { [1414] = true, [1415] = true }: continents whose flight map was seen (a
+-- reminder at login for the others; the session line tc)
 local function charKey()
 	local name, realm = UnitFullName("player")
 	return ((realm and realm ~= "") and realm or (GetRealmName() or "?")) .. "-" .. (name or "?")
 end
+local CONTINENTS = { 1414, 1415 }
+local CONT_NAME = { [1414] = "Kalimdor", [1415] = "den Östlichen Königreichen" }
+local function taxiDB(field)
+	M4LevelGuideDB = M4LevelGuideDB or {}
+	M4LevelGuideDB[field] = M4LevelGuideDB[field] or {}
+	local k = charKey()
+	M4LevelGuideDB[field][k] = M4LevelGuideDB[field][k] or {}
+	return M4LevelGuideDB[field][k]
+end
+-- the continent the player is on and the position on its map (nil off both: instance, unknown map)
+local function continentPos()
+	if not (C_Map and C_Map.GetPlayerMapPosition) then return nil end
+	for _, c in ipairs(CONTINENTS) do
+		local ok, p = pcall(C_Map.GetPlayerMapPosition, c, "player")
+		if ok and p then
+			local x, y = p:GetXY()
+			if x and y and (x > 0 or y > 0) then return c, x, y end
+		end
+	end
+	return nil
+end
+local NEAR_UNITS = 6.0 -- world map units (~270 yd): a flight master stands at its node
+local function nearestNode(c, x, y)
+	local nodes, size = ns.TaxiNodes, ns.TaxiContinentSize and ns.TaxiContinentSize[c]
+	if not (nodes and size) then return nil end
+	local best, bd
+	for id, n in pairs(nodes) do
+		if n[1] == c then
+			local du, dv = (n[2] - x) * size[1], (n[3] - y) * size[2]
+			local d = math.sqrt(du * du + dv * dv)
+			if not bd or d < bd then best, bd = id, d end
+		end
+	end
+	if best and bd <= NEAR_UNITS then return best, nodes[best][4] end
+	return nil
+end
+local lastLearn = 0
+local function learnHere()
+	if GetTime() - lastLearn < 2 then return end -- the message comes on two channels
+	lastLearn = GetTime()
+	local c, x, y = continentPos()
+	if not c then return end
+	local id, name = nearestNode(c, x, y)
+	if not id then
+		print("|cffff9f0am4lg|r: Neuer Flugpunkt entdeckt, aber nicht zugeordnet – bitte einmal die Flugkarte öffnen.")
+		return
+	end
+	local t = taxiDB("taxi")
+	if not t[id] then
+		t[id] = true
+		print(("|cff34c759m4lg|r: Neuer Flugpunkt gemerkt: %s."):format(name or tostring(id)))
+	end
+end
+ns.TaxiLearnHere, ns.TaxiNearest = learnHere, nearestNode -- (tests)
+
 local tf = CreateFrame("Frame")
 tf:RegisterEvent("TAXIMAP_OPENED")
-tf:SetScript("OnEvent", function()
+tf:RegisterEvent("UI_INFO_MESSAGE")
+tf:RegisterEvent("CHAT_MSG_SYSTEM")
+tf:SetScript("OnEvent", function(_, event, a1, a2)
+	if event == "UI_INFO_MESSAGE" or event == "CHAT_MSG_SYSTEM" then
+		local msg = (event == "UI_INFO_MESSAGE") and (type(a2) == "string" and a2 or a1) or a1
+		if type(msg) == "string" and ERR_NEWTAXIPATH and msg == ERR_NEWTAXIPATH then pcall(learnHere) end
+		return
+	end
 	if not (C_TaxiMap and C_TaxiMap.GetAllTaxiNodes and GetTaxiMapID) then return end
-	M4LevelGuideDB = M4LevelGuideDB or {}
-	M4LevelGuideDB.taxi = M4LevelGuideDB.taxi or {}
-	local k = charKey()
-	M4LevelGuideDB.taxi[k] = M4LevelGuideDB.taxi[k] or {}
+	local t = taxiDB("taxi")
 	local n = 0
 	for _, node in ipairs(C_TaxiMap.GetAllTaxiNodes(GetTaxiMapID()) or {}) do
 		local unreachable = Enum and Enum.FlightPathState and node.state == Enum.FlightPathState.Unreachable
-		if node.nodeID and not unreachable then M4LevelGuideDB.taxi[k][node.nodeID] = true; n = n + 1 end
+		if node.nodeID and not unreachable then t[node.nodeID] = true; n = n + 1 end
 	end
-	print(("|cff34c759m4lg|r: %d bekannte Flugpunkte gemerkt."):format(n))
+	local c = continentPos()
+	if c then taxiDB("taxiMaps")[c] = true end
+	print(("|cff34c759m4lg|r: %d bekannte Flugpunkte gemerkt%s."):format(n, c and (" (" .. (c == 1414 and "Kalimdor" or "Östliche Königreiche") .. ")") or ""))
 end)
 
--- no flight points known yet: remind at login (the planner then assumes all of them, which is wrong)
+-- reminders at login: no flight points known at all (the planner then assumes all of them, which is wrong), or a
+-- continent whose flight map the addon has never seen (new points there are only known from the discovery message)
 local function knownTaxiCount()
 	local n = 0
 	for _ in pairs((M4LevelGuideDB and M4LevelGuideDB.taxi and M4LevelGuideDB.taxi[charKey()]) or {}) do n = n + 1 end
 	return n
 end
+local function mapsSeen()
+	M4LevelGuideDB = M4LevelGuideDB or {}
+	local first = not (M4LevelGuideDB.taxiMaps and M4LevelGuideDB.taxiMaps[charKey()])
+	local seen = taxiDB("taxiMaps")
+	if first then
+		-- (before 0.9.2 every known point came from a flight map: its continent counts as seen)
+		for id in pairs((M4LevelGuideDB.taxi and M4LevelGuideDB.taxi[charKey()]) or {}) do
+			local n = ns.TaxiNodes and ns.TaxiNodes[id]
+			if n then seen[n[1]] = true end
+		end
+	end
+	return seen
+end
 local rf = CreateFrame("Frame")
 rf:RegisterEvent("PLAYER_ENTERING_WORLD")
-rf:SetScript("OnEvent", function()
+rf:SetScript("OnEvent", function(_, _, isLogin, isReload)
+	if isLogin == false and isReload == false then return end -- (zoning: no reminder)
 	C_Timer.After(6, function()
+		local seen = mapsSeen()
 		if knownTaxiCount() == 0 then
 			print("|cffff9f0am4lg|r: Ich kenne deine Flugpunkte noch nicht. Bitte einmal einen |cffffd100Flugmeister|r ansprechen und die Flugkarte öffnen – dann plant die Website nur mit deinen echten Flugpunkten.")
 			if RaidNotice_AddMessage and RaidWarningFrame then
 				RaidNotice_AddMessage(RaidWarningFrame, "m4lg: Bitte einmal zum Flugmeister (Flugkarte öffnen)", ChatTypeInfo["RAID_WARNING"])
 			end
+			return
+		end
+		local miss = {}
+		for _, c in ipairs(CONTINENTS) do
+			if not seen[c] then miss[#miss + 1] = CONT_NAME[c] end
+		end
+		if #miss > 0 then
+			print(("|cffff9f0am4lg|r: Öffne einmal die Flugkarte in %s, damit ich alle deine Flugpunkte dort kenne (neu entdeckte merke ich mir auch so)."):format(table.concat(miss, " und ")))
 		end
 	end)
 end)
@@ -124,6 +216,9 @@ local function sessionString()
 	table.sort(known)
 	for i, id in ipairs(known) do known[i] = b36(id) end
 	lines[#lines + 1] = "t=" .. table.concat(known, ",")
+	local maps = {}
+	for _, c in ipairs(CONTINENTS) do if mapsSeen()[c] then maps[#maps + 1] = tostring(c) end end
+	lines[#lines + 1] = "tc=" .. table.concat(maps, ",")
 	lines[#lines + 1] = "m=" .. (GetMoney() or 0)
 	lines[#lines + 1] = "s=" .. date("%Y-%m-%d %H:%M:%S")
 	return "M4LG1:" .. base64(table.concat(lines, "\n")), nd, nl, #known

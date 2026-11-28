@@ -14,6 +14,8 @@ addon. Do not download the source code.
   "Guide: ..." button in the step window or `/m4lg guides` (`/m4lg guides 2`); progress is kept per guide
 - Steps tick off on their own: accepting, turning in, flights, hearthstone, learning flight points
 - `/m4lg session` shows the state string (normally the companion picks it up after `/reload`)
+- Flight points: the addon remembers every flight map you open and every newly discovered flight point at once; at
+  login it reminds you to open the flight map once on a continent it has not seen yet
 - Recorder: a new installation asks once how much it may record for better routes ("Ja (voll)" / "Nur das Nötigste");
   change it with `/m4lg rec full` or `/m4lg rec basic`. Never recorded: chat, other players, anything outside the game.
 
