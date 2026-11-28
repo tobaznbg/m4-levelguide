@@ -31,8 +31,11 @@ local function round(v, n)
 	return math.floor(v * m + 0.5) / m
 end
 
--- "full" (default) or "basic": what a later consent switch can turn down
-local BASIC_DROP = { npc = true, resp = true, qo = true }
+-- "full" (default) or "basic": what a later consent switch can turn down (basic: no world survey, no texts / catalog)
+local BASIC_DROP = { npc = true, resp = true, qo = true, qd = true, qtx = true, item = true, npcd = true, gos = true,
+	role = true, vend = true, train = true, fp = true, objd = true, gold = true, rep = true }
+local LOC = GetLocale and GetLocale() or "?"   -- the client's language: on "in" and on every event with names / texts
+ns.Loc = LOC
 local function recLevel()
 	local l = M4LevelGuideDB and M4LevelGuideDB.recLevel
 	return l == "basic" and "basic" or "full"
@@ -149,7 +152,7 @@ local function checkTaxi()
 	else
 		local d = taxiStart and round(now() - taxiStart, 0) or nil
 		local to = taxiTo or GetSubZoneText() or GetZoneText()
-		push({ e = "fly", from = taxiFrom, to = to, d = d, fn = taxiFromID, tn = taxiToID, c = taxiCost })
+		push({ e = "fly", from = taxiFrom, to = to, d = d, fn = taxiFromID, tn = taxiToID, c = taxiCost, loc = LOC })
 		-- the duration of this flight, for the next one on the same route (the guide shows the time left)
 		if taxiFrom and to and d and d > 5 then
 			M4LevelGuideDB.flightTimes = M4LevelGuideDB.flightTimes or {}
@@ -669,10 +672,14 @@ local function scanLog(silent)
 					-- where it happened (our own data instead of Questie's): the player's place, the objective's
 					-- type and text, the target / the object under the mouse (a looted chest, a read tablet)
 					local m, x, y = playerPos()
-					local what = UnitName("target") or (GameTooltipTextLeft1 and GameTooltip:IsShown() and GameTooltipTextLeft1:GetText()) or nil
+					-- (never another player's name)
+					local what = (not UnitIsPlayer("target")) and UnitName("target") or nil
+					if not what and not UnitExists("target") then
+						what = (GameTooltipTextLeft1 and GameTooltip:IsShown() and GameTooltipTextLeft1:GetText()) or nil
+					end
 					if what and issecretvalue and issecretvalue(what) then what = nil end
 					push({ e = "qp", q = q, o = k, h = n, n = o.numRequired,
-						m = m, x = x and round(x, 4), y = y and round(y, 4), ot = o.type, what = what })
+						m = m, x = x and round(x, 4), y = y and round(y, 4), ot = o.type, what = what, loc = what and LOC or nil })
 					M4LevelGuideDB.objLog = M4LevelGuideDB.objLog or {}
 					local log = M4LevelGuideDB.objLog
 					log[#log + 1] = { q = q, o = k, h = n, n = o.numRequired, type = o.type, text = o.text,
@@ -896,7 +903,7 @@ handlers.PLAYER_LOGIN = function()
 end
 handlers.PLAYER_ENTERING_WORLD = function(initial, reload)
 	if initial or reload then
-		push({ e = "in", v = VERSION, rl = recLevel(), r = reload and true or nil })
+		push({ e = "in", v = VERSION, rl = recLevel(), r = reload and true or nil, loc = LOC })
 		onFlags("player")
 	end
 end
@@ -1012,7 +1019,7 @@ handlers.UNIT_SPELLCAST_SUCCEEDED = function(unit, castGUID, spellID)
 	if unit ~= "player" then return end
 	onCastSucceeded(spellID, castGUID)
 	if HEARTH_SPELLS[spellID] then
-		push({ e = "hearth", to = GetBindLocation() })
+		push({ e = "hearth", to = GetBindLocation(), loc = LOC })
 		fire("hearth")
 	end
 end
@@ -1062,13 +1069,19 @@ handlers.UNIT_AURA = function(unit)
 		endEat()
 	end
 end
-handlers.ZONE_CHANGED_NEW_AREA = function()
-	local m = C_Map.GetBestMapForUnit("player")
-	if m and m ~= lastZoneM then
-		lastZoneM = m
-		push({ e = "zone", m = m, z = GetZoneText() })
-	end
+-- zone and subzone entered (place names: "Klingenhügel" inside Durotar), with where
+local lastSub
+local function onZone()
+	local m, x, y = where()
+	local sz = GetSubZoneText and GetSubZoneText() or nil
+	if sz == "" then sz = nil end
+	if not m or (m == lastZoneM and sz == lastSub) then return end
+	lastZoneM, lastSub = m, sz
+	push({ e = "zone", m = m, z = GetZoneText(), sz = sz, loc = LOC, x = x, y = y })
 end
+handlers.ZONE_CHANGED_NEW_AREA = onZone
+handlers.ZONE_CHANGED = onZone
+handlers.ZONE_CHANGED_INDOORS = onZone
 
 -- events a client may not know are registered one by one under pcall (an unknown event name raises an error;
 -- the combat log is never registered, see above)
@@ -1105,9 +1118,13 @@ if GetQuestReward then
 	end)
 end
 
+-- shared with Catalog.lua
+ns.Where, ns.Secret, ns.Open, ns.GuidKind, ns.UnitCls, ns.Round = where, secret, open, guidKind, unitCls, round
+
 -- /m4lg rec [full|basic] (dispatcher in Names.lua)
 M4LG_RecCmd = function(arg)
 	M4LevelGuideDB = M4LevelGuideDB or {}
 	if arg == "basic" or arg == "full" then M4LevelGuideDB.recLevel = arg end
+	if arg == "resend" then M4LevelGuideDB.recSent = nil; print("|cff34c759m4lg|r: Texte/Katalog werden neu gesendet.") end
 	print("|cff34c759m4lg|r: Aufzeichnung " .. recLevel() .. " (/m4lg rec full | basic)")
 end
