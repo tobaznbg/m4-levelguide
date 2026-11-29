@@ -568,15 +568,19 @@ end
 -- nameplate symbols ----------------------------------------------------------------------------------------------
 -- A sword on the nameplate of a mob to be killed for a quest, a bag on one that drops a quest item - as long as
 -- that objective is open in the quest log (to do without Questie). The plan carries the mobs of its quests
--- (plan.mobs = { npc, quest, kind, ... }, kind 1 kill / 2 drop; planner from QuestieDB).
--- the game's own textures (no third-party art in the addon): skull raid marker = kill, bag icon (border trimmed) = loot
-local PLATE_ICON = { [1] = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8", [2] = "Interface\\Icons\\INV_Misc_Bag_10" }
-local PLATE_COORD = { [1] = { 0, 1, 0, 1 }, [2] = { 0.08, 0.92, 0.08, 0.92 } }
+-- (plan.mobs = { npc, quest, kind, ... }, kind 1 kill / 2 drop / 3 use the quest item on him; planner from QuestieDB).
+-- the game's own textures (no third-party art in the addon): skull raid marker = kill, bag icon (border trimmed) = loot,
+-- use = the icon of the item to use (plan's item, else QuestItem.lua), a gear when neither is known yet
+local PLATE_ICON = { [1] = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8", [2] = "Interface\\Icons\\INV_Misc_Bag_10",
+	[3] = "Interface\\Icons\\INV_Misc_Gear_01" }
+local PLATE_COORD = { [1] = { 0, 1, 0, 1 }, [2] = { 0.08, 0.92, 0.08, 0.92 }, [3] = { 0.08, 0.92, 0.08, 0.92 } }
+local RANK = { [3] = 1, [1] = 2, [2] = 3 }   -- one mob, several open quests: use before kill before loot
 local PLATE_SIZE, PLATE_X, PLATE_Y = 16, -17, -7   -- as Questie (nameplateX / nameplateY defaults)
 local plateMobs   -- npc id -> { { q, kind, item }, ... }
 local function isSecret(v) return issecretvalue ~= nil and v ~= nil and issecretvalue(v) end
 
--- plan.mobs2 = { npc, quest, kind, item, ... } (item 0 for a kill); older plans: plan.mobs = { npc, quest, kind }
+-- plan.mobs2 = { npc, quest, kind, item, ... } (item: kind 2 the item dropped, kind 3 the item to use on the mob,
+-- 0 for a kill or when not known); older plans: plan.mobs = { npc, quest, kind }
 local function mobsOfPlan()
 	if plateMobs then return plateMobs end
 	plateMobs = {}
@@ -605,6 +609,7 @@ end
 -- is this very objective of quest q open? item: the objective whose text holds the item's name; kill: the one
 -- holding the mob's name. Name unknown (item not cached, secret name): any open objective of that type.
 local function objectiveOpen(q, kind, item, mobName)
+	if kind == 3 then return true end   -- use: which objective it fills is not known, the quest being open counts
 	local objs = C_QuestLog.GetQuestObjectives(q) or {}
 	if #objs == 0 then return true end
 	local want = (kind == 1) and "monster" or "item"
@@ -625,7 +630,7 @@ local function objectiveOpen(q, kind, item, mobName)
 	return false
 end
 
--- 1 / 2 when one of the mob's quests is in the log with its objective open (kill first); the quest and item
+-- 1 / 2 / 3 when one of the mob's quests is in the log with its objective open (RANK decides); the quest and item
 local function plateKind(npc, mobName)
 	local list = mobsOfPlan()[npc]
 	if not list then return end
@@ -633,7 +638,7 @@ local function plateKind(npc, mobName)
 	for _, e in ipairs(list) do
 		local q, kind, item = e[1], e[2], e[3]
 		if C_QuestLog.GetLogIndexForQuestID(q) and not C_QuestLog.IsComplete(q) and objectiveOpen(q, kind, item, mobName) then
-			if not best or kind < best then best, bestQ, bestItem = kind, q, item end
+			if not best or (RANK[kind] or 9) < (RANK[best] or 9) then best, bestQ, bestItem = kind, q, item end
 		end
 	end
 	return best, bestQ, bestItem
@@ -686,7 +691,11 @@ end
 
 local function updatePlate(unit)
 	if not (unit and C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end
+	-- not in instances (nameplates there are protected; touching them broke Blizzard's own, 28.11.2026), never a
+	-- forbidden plate
+	if IsInInstance and IsInInstance() then return end
 	local plate = C_NamePlate.GetNamePlateForUnit(unit)
+	if plate and plate.IsForbidden and plate:IsForbidden() then return end
 	plateDiag("n", ((M4LevelGuideDB and M4LevelGuideDB.plateDiag and M4LevelGuideDB.plateDiag.n) or 0) + 1)
 	plateDiag("mobs", (function() local c = 0 for _ in pairs(mobsOfPlan()) do c = c + 1 end return c end)())
 	if not plate then plateDiag("last", "no plate for " .. tostring(unit)) return end
@@ -726,8 +735,20 @@ local function updatePlate(unit)
 		holder.txt:SetPoint("RIGHT", holder, "LEFT", -1, 0)
 		plate.m4lgQuestIcon = holder
 	end
-	holder.tex:SetTexture(PLATE_ICON[kind])
-	holder.tex:SetTexCoord(unpack(PLATE_COORD[kind] or PLATE_COORD[1]))
+	-- use: the icon of the item to use - the plan's, else the one QuestItem.lua found for the quest
+	local useIcon
+	if kind == 3 then
+		useIcon = kindItem and ((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(kindItem))
+			or select(10, GetItemInfo(kindItem)))
+		if not useIcon and ns.QuestItem then useIcon = select(3, ns.QuestItem(kindQ)) end
+	end
+	if useIcon then
+		holder.tex:SetTexture(useIcon)
+		holder.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	else
+		holder.tex:SetTexture(PLATE_ICON[kind])
+		holder.tex:SetTexCoord(unpack(PLATE_COORD[kind] or PLATE_COORD[1]))
+	end
 	local pct, corpses, fromAll
 	if kind == 2 then pct, corpses, fromAll = dropChance(npc, kindQ, kindItem) end
 	-- white: from all players, grey: only from own loot so far
@@ -750,8 +771,7 @@ if ns.On then
 	ns.On("guide", function()
 		plateMobs, planDrops = nil, nil
 		pcall(updateAllPlates)
-	end)
-end
+	end)end
 
 local plateFrame = CreateFrame("Frame")
 plateFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
@@ -767,6 +787,7 @@ plateFrame:SetScript("OnEvent", function(_, ev, unit)
 		if not ok then plateDiag("err", tostring(err)) end
 	elseif ev == "NAME_PLATE_UNIT_REMOVED" then
 		local plate = C_NamePlate.GetNamePlateForUnit(unit)
+		if plate and plate.IsForbidden and plate:IsForbidden() then plate = nil end
 		if plate and plate.m4lgQuestIcon then plate.m4lgQuestIcon:Hide() end
 	elseif not platePending then
 		-- the log changed (an objective done) or the fight ended (GUIDs readable again): all plates, once

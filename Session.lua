@@ -13,7 +13,28 @@ local _, ns = ...
 --   l  quest log              id:complete(0/1):have/need,have/need..;id:...
 --   t  known flight points    TaxiNodes ids, base 36 (empty: never seen a flight master since this version)
 --   tc continents whose flight map was seen   uiMap ids 1414 / 1415, comma separated (0.9.2+)
+--   r  reputation             factionID:value,...  (value = the reputation number, e.g. -3500 Unfriendly,
+--                             0 Neutral; every faction the client knows - the planner leaves out quests whose
+--                             giver is hostile at the character's standing)
 --   m  money (copper), s  date
+
+-- every faction the client knows: id:reputation value (the bar value, -42000..42999), ascending ids
+local function reputations()
+	local out = {}
+	for id = 1, 2600 do
+		local name, value
+		if C_Reputation and C_Reputation.GetFactionDataByID then
+			local d = C_Reputation.GetFactionDataByID(id)
+			if d and d.name and d.currentStanding then name, value = d.name, d.currentStanding end
+		end
+		if not name and GetFactionInfoByID then
+			local n, _, _, _, _, barValue = GetFactionInfoByID(id)
+			if n and barValue then name, value = n, barValue end
+		end
+		if name and value then out[#out + 1] = id .. ":" .. math.floor(value) end
+	end
+	return table.concat(out, ",")
+end
 
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local function base64(s)
@@ -219,6 +240,7 @@ local function sessionString()
 	local maps = {}
 	for _, c in ipairs(CONTINENTS) do if mapsSeen()[c] then maps[#maps + 1] = tostring(c) end end
 	lines[#lines + 1] = "tc=" .. table.concat(maps, ",")
+	lines[#lines + 1] = "r=" .. reputations()
 	lines[#lines + 1] = "m=" .. (GetMoney() or 0)
 	lines[#lines + 1] = "s=" .. date("%Y-%m-%d %H:%M:%S")
 	return "M4LG1:" .. base64(table.concat(lines, "\n")), nd, nl, #known

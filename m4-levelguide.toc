@@ -14,7 +14,13 @@ QuestIds.lua
 TaxiNodes.lua
 Session.lua
 Recorder.lua
+Loot.lua
 Catalog.lua
 Guide.lua
 MapRoute.lua
+NpcMark.lua
+QuestItem.lua
+NativeWindow.lua
+PlanView.lua
+Minimap.lua
 Names.lua

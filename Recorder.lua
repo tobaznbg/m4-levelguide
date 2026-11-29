@@ -9,6 +9,15 @@
 -- Other addon files subscribe to "landed", "hearth", "taximap" through ns.On(name, fn).
 
 local ADDON, ns = ...
+
+-- AFK, safe: in fights and instances the client hands out a secret value - testing it errors and taints the
+-- execution (28.11.2026: an error every frame from the step clock, Blizzard's nameplates broke in a dungeon);
+-- a secret value counts as not AFK
+local function isAFK()
+	local v = UnitIsAFK("player")
+	if issecretvalue and issecretvalue(v) then return false end
+	return v and true or false
+end
 local MAX, TRIM = 20000, 19000
 
 -- tiny event bus shared with Guide.lua
@@ -410,7 +419,7 @@ local function combatTick()
 	if h and (not fight.hm or h < fight.hm) then fight.hm = h end
 	local n = mobsInCombat()
 	if n > fight.mx then fight.mx = n end
-	if UnitIsAFK("player") then fight.afk = true end
+	if isAFK() then fight.afk = true end
 end
 
 -- regeneration ---------------------------------------------------------------------------------------------------
@@ -432,7 +441,7 @@ end
 local function regenTick()
 	if not regen then return end
 	if UnitIsDeadOrGhost("player") then endRegen(false); return end
-	if UnitIsAFK("player") then regen.afk = true end
+	if isAFK() then regen.afk = true end
 	if eatStart then regen.eat = true end
 	local p, pt = powPct()
 	if isFull(hpPct(), p, pt) then endRegen(true)
@@ -647,7 +656,7 @@ local function qtDone(q)
 	if not e.c then e.c, e.con = GetServerTime(), e.on end
 end
 local function qtTick()
-	if UnitIsAFK("player") then return end
+	if isAFK() then return end
 	for q, e in pairs(questTimes()) do
 		if not e.c and not e.t then
 			if C_QuestLog.GetLogIndexForQuestID(q) then e.on = (e.on or 0) + QT_TICK
@@ -867,7 +876,7 @@ local function afkEnd()
 end
 local function onFlags(unit)
 	if unit and unit ~= "player" then return end
-	local afk = UnitIsAFK("player") and true or false
+	local afk = isAFK()
 	if afk and not afkSince then afkSince, afkSinceServer = now(), GetServerTime()
 	elseif not afk then afkEnd() end
 end

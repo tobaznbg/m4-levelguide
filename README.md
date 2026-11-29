@@ -19,6 +19,29 @@ addon. Do not download the source code.
 - Recorder: a new installation asks once how much it may record for better routes ("Ja (voll)" / "Nur das Nötigste");
   change it with `/m4lg rec full` or `/m4lg rec basic`. Never recorded: chat, other players, anything outside the game.
 
+- The NPC of the next accept / turn-in step gets a quest symbol over his nameplate (`/m4lg plaketten` switches
+  friendly NPC nameplates on); in his dialog the step's quests are highlighted green
+- The whole plan in the game: the minimap button (left click; right click: the step window on / off) or `/m4lg plan`
+- "Bewerten" in the step window: rate the step's quest (fine / hard / group needed / bugged) - the planner learns
+  from it; group needed / bugged quests are passed over at once
+- In a dungeon the step window shows the run (XP, gold, time, per hour) and, after a loot roll, how each player
+  rolled; runs are kept in the SavedVariables (`dungeonRuns`)
+- Off the plan's way the window shows the way back (flight from - to); a step the player is already past on the way
+  is left by itself
+- Quests where an item has to be used: the step window says which, a button beside the window and a key use it;
+  the mobs to use it on carry the item's icon on their nameplates
+
+## Plan data the addon reads (for the planner)
+
+Besides the fields in the companion's `addon/CONTRACT.md`:
+
+- `plan.mobs2 = { npc, quest, kind, item, ... }` - **kind 3 = use an item on this mob** (e.g. 4726 "Broodling
+  Essence": Draco-Incarcinatrix 900 on Black Broodling 7047). `item` = the item to use. The planner takes these from
+  QuestieDB's `extraObjectives` / the quest's required source item; without them the mobs get no nameplate symbol.
+  Kind 1 kill (`item` 0) and kind 2 loot (`item` = the drop) as before.
+- step field `nid` (optional) - npc id of the step's NPC (`accept` / `turnin`), so the addon finds him without the
+  English name matching the game's language.
+
 ## Development and releases
 
 - Branch `dev` is development, `main` is live.

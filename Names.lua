@@ -97,13 +97,16 @@ SlashCmdList.M4LG = function(msg)
 	local cmd = (msg or ""):lower()
 	if cmd:match("^names") then start()
 	elseif cmd:match("^session") then M4LG_Session()
+	elseif cmd:match("^plan") then if M4LG_PlanToggle then M4LG_PlanToggle() end
 	elseif cmd:match("^guides") then M4LG_GuideCmd("guides", cmd:match("^guides%s+(%d+)"))
 	elseif cmd:match("^guide") then M4LG_GuideCmd("guide")
 	elseif cmd:match("^skip") then M4LG_GuideCmd("skip")
 	elseif cmd:match("^back") then M4LG_GuideCmd("back")
+	elseif cmd:match("^debug") then M4LG_GuideCmd("debug")
 	elseif cmd:match("^maps") then M4LG_DumpMaps()
 	elseif cmd:match("^rec") then M4LG_RecCmd(cmd:match("^rec%s+(%a+)"))
 	elseif cmd:match("^karte") or cmd:match("^map") then M4LG_MapRouteCmd()
+	elseif cmd:match("^plak") then M4LG_PlateCmd()
 	elseif cmd:match("^cpu") then
 		-- which addons use the most CPU since the last /reload (needs "/console scriptProfile 1" + /reload;
 		-- profiling itself costs frame time: switch it off again with "/console scriptProfile 0" + /reload)
@@ -130,9 +133,11 @@ SlashCmdList.M4LG = function(msg)
 		print("|cff34c759m4lg|r: /m4lg guide  – Schritt-Fenster an/aus;  /m4lg skip / back  – Schritt vor / zurück")
 		print("|cff34c759m4lg|r: /m4lg guides  – aktive Guides zeigen und wählen;  /m4lg guides 2  – Guide 2 zeigen")
 		print("|cff34c759m4lg|r: /m4lg karte  – Route der nächsten Schritte auf der Weltkarte an/aus")
+		print("|cff34c759m4lg|r: /m4lg plaketten  – Namensplaketten freundlicher NPCs an/aus (Symbol über dem nächsten NPC)")
 		print("|cff34c759m4lg|r: /m4lg session  – Zustand als String für die Website (Planung)")
 		print("|cff34c759m4lg|r: /m4lg names  – Quest-, Gegenstands- und NPC-Namen in der Spielsprache abfragen und speichern")
 		print("|cff34c759m4lg|r: /m4lg rec full | basic  – wie viel der Recorder aufzeichnet (rec ask zeigt die Frage noch einmal)")
 		print("|cff34c759m4lg|r: Entwicklung: /m4lg maps  – Kartendaten sichern;  /m4lg casts  – Zauber im Chat an/aus")
+		print("|cff34c759m4lg|r: /m4lg debug  – Debug-Fenster unter dem Schritt-Fenster an/aus (Zeiten, Rest, XP/h)")
 	end
 end

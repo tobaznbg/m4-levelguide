@@ -25,8 +25,9 @@ local guides = {}       -- the guides of this character from the data addon (pla
 local wp = 1            -- index of the next path waypoint (1-based pair index) of the current step
 local hold = false      -- stepped back by hand: the current step is not skipped automatically
 local offSince          -- since when the plan does not fit (GetTime), nil when it fits
+local dRun              -- the dungeon run going on (dungeonCheck), nil outside instances
 local doneQ = {}        -- quests turned in this session (IsQuestFlaggedCompleted can lag behind)
-local win, refresh, goalText, selectGuide, toggleMenu
+local win, refresh, relayout, goalText, selectGuide, toggleMenu, wayBack, levelHint, rateMenu
 
 -- quest state ---------------------------------------------------------------------------------------------
 local function flagged(q)
@@ -65,6 +66,9 @@ end
 
 local function stateDone(s)
 	if not s then return false end
+	-- a quest the player rated not soloable (rateMenu): its steps are passed over
+	if s.q and G and G.rated and (G.rated[s.q] == "gruppe" or G.rated[s.q] == "bug")
+		and (s.k == "accept" or s.k == "objective" or s.k == "turnin") then return true end
 	if s.k == "accept" then return s.q and (flagged(s.q) or inLog(s.q))
 	elseif s.k == "objective" then return s.q and (flagged(s.q) or objectivesDone(s.q))
 	elseif s.k == "turnin" then return s.q and flagged(s.q)
@@ -221,7 +225,7 @@ local STEPLOG_KEEP = 5000
 local function logStep(s, spent, how)
 	local row = { i = G.idx, k = s.k, q = s.q, plan = tonumber(s.s) or 0, spent = math.floor(spent + 0.5), how = how }
 	if ns.Record then
-		local ev = { e = "step" }
+		local ev = { e = "step", l = UnitLevel("player") }   -- l: the planner compares with its model at this level
 		for k, v in pairs(row) do ev[k] = v end
 		ns.Record(ev)
 	end
@@ -244,9 +248,18 @@ local function closeStep(byHand)
 	G.stepSpent = 0
 end
 
+-- AFK, safe: in fights and instances the client hands out a secret value - testing it errors and taints the
+-- execution (28.11.2026: an error every frame from the step clock, Blizzard's nameplates broke in a dungeon);
+-- a secret value counts as not AFK
+local function isAFK()
+	local v = UnitIsAFK("player")
+	if issecretvalue and issecretvalue(v) then return false end
+	return v and true or false
+end
+
 local clock = CreateFrame("Frame")
 clock:SetScript("OnUpdate", function(_, el)
-	if not (steps and G and steps[G.idx]) or UnitIsAFK("player") then return end
+	if not (steps and G and steps[G.idx]) or isAFK() then return end
 	G.stepSpent = (G.stepSpent or 0) + el
 end)
 
@@ -273,6 +286,7 @@ local function setIndex(i, byHand)
 	offSince = nil
 	if steps[G.idx] then nearestWaypoint(steps[G.idx]) end
 	if refresh then refresh() end
+	if ns.Fire then ns.Fire("step", G.idx) end
 end
 
 local function advance()
@@ -415,6 +429,39 @@ end
 -- A quest that is only turned in (28.11.2026: 4148 Bloodpetal Zapper at Larion): the NPC shows "items needed" with
 -- the button greyed instead of offering it. Not skipped: the window says so, the planner learns it ("na" event
 -- with npc "Abgabe-Quest: <NPC>", M4LevelGuideDB.turninOnly).
+-- A quest giver that is hostile to the character (28.11.2026: Korsa, Timbermaw Hold, red while the reputation is
+-- below Neutral - the plan sent the player to her): targeted or under the mouse, the NPC of the next accept / turn-in
+-- step is checked; hostile (reaction 1..3) -> the window says so and an "na" event "Feindlich:<npc id>:<name>" goes to
+-- the server: the planner leaves that NPC's quests out while the character's reputation (session line r) is below
+-- Neutral with the factions they reward.
+local HOSTILE_REPORTED = {}
+local function onUnitSeen(unit)
+	if IsInInstance and IsInInstance() then return end -- no quest givers there; unit values can be secret (28.11.2026)
+	if not (steps and G) then return end
+	local ex, pl = UnitExists(unit), UnitIsPlayer(unit)
+	if issecretvalue and (issecretvalue(ex) or issecretvalue(pl)) then return end
+	if not ex or pl then return end
+	local j, s = nil, nil
+	for k = G.idx, math.min(#steps, G.idx + 4) do
+		local n_ = steps[k]
+		if n_.k == "accept" or n_.k == "turnin" then j, s = k, n_ break end
+		if n_.k ~= "travel" and n_.k ~= "fly" and n_.k ~= "hearth" and n_.k ~= "learn" then break end
+	end
+	if not (s and s.q) then return end
+	local guid, name, reaction = UnitGUID(unit), UnitName(unit), UnitReaction(unit, "player")
+	if issecretvalue and (issecretvalue(guid) or issecretvalue(name) or issecretvalue(reaction)) then return end
+	local id = guid and tonumber(select(6, strsplit("-", guid)))
+	if not ((s.nid and id == s.nid) or sameName(name, s.npc)) then return end
+	if not reaction or reaction > 3 then return end
+	naHint = ("%s ist feindlich – dein Ruf bei der Fraktion reicht nicht (mit > weiter)"):format(name or s.npc or "Der NPC")
+	naStep = G.idx
+	if not HOSTILE_REPORTED[s.q] then
+		HOSTILE_REPORTED[s.q] = true
+		if ns.Record then ns.Record({ e = "na", q = s.q, npc = ("Feindlich:%s:%s"):format(tostring(id or 0), name or s.npc or "?") }) end
+	end
+	if refresh then refresh() end
+end
+
 local function onProgress()
 	local s = steps and steps[G.idx]
 	if not (s and s.k == "accept" and s.n) then return end
@@ -433,6 +480,7 @@ end
 -- the flight map opened (talking to a flight master learns his point): the learn step there is done - also when
 -- it is a few steps ahead with only ways before it (the walk to the master not yet ticked off: the master was
 -- reached a bit off the path's end)
+local markTaxiDest   -- below: the flight's destination marked on the flight map
 local function onTaxiMap()
 	if not steps then return end
 	-- every flight point the map shows as reachable is known to the character
@@ -456,6 +504,71 @@ local function onTaxiMap()
 	G.lastTaxiMap = { at = date("%H:%M:%S"), nodes = n, step = G.idx, kind = cur and cur.k, name = cur and cur.n, matched = j }
 	if j then completed(j) end
 	advance()
+	C_Timer.After(0.2, function() pcall(markTaxiDest) end)
+end
+
+-- the flight's destination on the flight map (28.11.2026): the plan's fly step (the current one or the next fly
+-- step after only walking) names it ("Valormok, Azshara"); its node gets a pulsing gold frame - on the new flight
+-- map (FlightMapFrame pins) or the old taxi window (TaxiButton<slot>). What matched: G.lastTaxiMap.dest / .ui.
+local taxiMark
+markTaxiDest = function()
+	if taxiMark then taxiMark:Hide() end
+	if not (steps and G and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes and GetTaxiMapID) then return end
+	local fly
+	for j = G.idx, math.min(#steps, G.idx + 3) do
+		local s = steps[j]
+		if s.k == "fly" then fly = s break end
+		if s.k ~= "travel" and s.k ~= "learn" then break end
+	end
+	if not (fly and fly.to) then return end
+	local want = fly.to:lower()
+	local short = want:match("^([^,]+)") or want
+	local node
+	for _, n in ipairs(C_TaxiMap.GetAllTaxiNodes(GetTaxiMapID()) or {}) do
+		local nm = (n.name or ""):lower()
+		if nm == want then node = n break end
+		if not node and (nm:match("^([^,]+)") or nm) == short then node = n end
+	end
+	if G.lastTaxiMap then G.lastTaxiMap.dest = fly.to; G.lastTaxiMap.destFound = node and node.name or false end
+	if not node then return end
+	local host
+	local fm = rawget(_G, "FlightMapFrame")
+	if fm and fm:IsShown() and fm.EnumerateAllPins then
+		for pin in fm:EnumerateAllPins() do
+			local d = pin.taxiNodeData
+			if d and (d.nodeID == node.nodeID or d.slotIndex == node.slotIndex) then host = pin break end
+		end
+		if G.lastTaxiMap then G.lastTaxiMap.ui = "FlightMapFrame" end
+	end
+	if not host and node.slotIndex then
+		host = rawget(_G, "TaxiButton" .. node.slotIndex)
+		if G.lastTaxiMap then G.lastTaxiMap.ui = host and "TaxiFrame" or "none" end
+	end
+	if not host then return end
+	if not taxiMark then
+		taxiMark = CreateFrame("Frame", nil, UIParent)
+		taxiMark:SetFrameStrata("DIALOG")
+		local t = taxiMark:CreateTexture(nil, "OVERLAY")
+		t:SetAllPoints()
+		t:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+		t:SetBlendMode("ADD")
+		t:SetVertexColor(1, 0.82, 0.1)
+		local ag = taxiMark:CreateAnimationGroup()
+		local a = ag:CreateAnimation("Alpha")
+		a:SetFromAlpha(1); a:SetToAlpha(0.3); a:SetDuration(0.6); a:SetSmoothing("IN_OUT")
+		ag:SetLooping("BOUNCE")
+		taxiMark.anim = ag
+		local closer = CreateFrame("Frame")
+		closer:RegisterEvent("TAXIMAP_CLOSED")
+		closer:SetScript("OnEvent", function() taxiMark:Hide(); taxiMark.anim:Stop() end)
+	end
+	local size = math.max(host:GetWidth() or 16, 16) * 2.6
+	taxiMark:SetParent(host)
+	taxiMark:SetFrameStrata("DIALOG")
+	taxiMark:ClearAllPoints()
+	taxiMark:SetPoint("CENTER", host, "CENTER", 0, 0)
+	taxiMark:SetSize(size, size)
+	taxiMark:Show(); taxiMark.anim:Play()
 end
 
 -- does the plan still fit? level 2+ off the plan's level here, or far away from the step
@@ -463,11 +576,53 @@ local function plannedLevel(i)
 	for j = math.min(i, #steps), 1, -1 do if steps[j].lvl then return steps[j].lvl end end
 	for j = i, #steps do if steps[j].lvl then return steps[j].lvl end end
 end
+-- is the player at / on the way of step i (nil: the step has no place)
+local function nearStep(i)
+	local s = steps[i]
+	local m = s and ((s.path and s.path[1]) or s.m)
+	if not m then return nil end
+	local px, py = playerOn(m)
+	if not px then return false end   -- another continent
+	local best = (s.x and vec(m, px, py, s.x, s.y)) or math.huge
+	for k = 1, pathLen(s) do
+		local x, y = pathPoint(s, k)
+		local d = vec(m, px, py, x, y)
+		if d and d < best then best = d end
+	end
+	return best < FAR_YD
+end
+
+-- the player is already further on the route: a later travel step (within the next few travel / fly steps) is
+-- where they are. 28.11.2026: a plan made from the last upload began at Brackenwall with the flight to Orgrimmar,
+-- the player stood on the Undercity zeppelin (step 3) and saw "Plan passt nicht mehr". Steps are not skipped by
+-- themselves: the window says how many > to press.
+local function aheadAt()
+	for j = G.idx + 1, math.min(#steps, G.idx + 6) do
+		local k = steps[j].k
+		if k ~= "travel" and k ~= "fly" and k ~= "hearth" then
+			if nearStep(j) then return j end
+			return nil
+		end
+		if k == "travel" and nearStep(j) then return j end
+	end
+end
+
+-- adaptive: on a way step (travel / fly / hearth) that the player has left behind - not near its way, or a flight /
+-- hearth not taken while they moved on - the guide follows to the later step they are at (checked every 2 s and on
+-- each zone change; never after a step back by hand, never on a taxi)
+local function followAhead()
+	if hold or UnitOnTaxi("player") then return end
+	local s = steps[G.idx]
+	if not (s and (s.k == "travel" or s.k == "fly" or s.k == "hearth")) then return end
+	if s.k == "travel" and nearStep(G.idx) ~= false then return end
+	local j = aheadAt()
+	if j then setIndex(j, "ahead"); advance() end
+end
+
 local function fits()
+	-- the place only (29.11.2026): the level is no reason any more - levelHint() says it calmly
 	local s = steps[G.idx]
 	if not s then return true end
-	local pl = plannedLevel(G.idx)
-	if pl and math.abs(UnitLevel("player") - pl) >= LEVEL_OFF then return false end
 	if UnitOnTaxi("player") or s.k == "fly" or s.k == "hearth" then return true end
 	local m = (s.path and s.path[1]) or s.m
 	if not m then return true end
@@ -492,6 +647,7 @@ local function onXPUpdate()
 	if not mx or mx == 0 then return end
 	if xpPrev then
 		local d = (lvl > xpPrevLvl) and ((xpPrevMax - xpPrev) + xp) or (xp - xpPrev)
+		if d > 0 and dRun then dRun.xp = dRun.xp + d end
 		if d > 0 then
 			local now = GetTime()
 			xpSince = xpSince or now
@@ -548,18 +704,57 @@ local function timingLine(s)
 	local spent, planned = G.stepSpent or 0, tonumber(s.s) or 0
 	local col = "|cff34c759"
 	if planned > 0 and spent > planned * 1.5 then col = "|cffff453a" elseif planned > 0 and spent > planned then col = "|cffff9f0a" end
-	local stepText = planned > 0 and ("Schritt %s%s|r / geplant %s"):format(col, clockTime(spent), clockTime(planned))
-		or ("Schritt %s"):format(clockTime(spent))
+	local stepText = planned > 0 and ("%s%s|r |cff8e8e93/ %s|r"):format(col, clockTime(spent), clockTime(planned))
+		or clockTime(spent)
 	local delta = (G.delta or 0) + math.max(0, spent - planned)
 	local total
 	if math.abs(delta) < 60 then
-		total = "Plan: im Takt"
+		total = "im Takt"
 	elseif delta > 0 then
-		total = ("Plan: |cffff453a%s hinter|r"):format(fmtTime(delta))
+		total = ("|cffff453a%s hinter dem Plan|r"):format(fmtTime(delta))
 	else
-		total = ("Plan: |cff34c759%s voraus|r"):format(fmtTime(-delta))
+		total = ("|cff34c759%s vor dem Plan|r"):format(fmtTime(-delta))
 	end
 	return stepText .. " · " .. total
+end
+
+-- the time the step's quest still takes: this step's rest (an objective: the plan's time x the share of the log's
+-- objectives still open; else planned minus spent) plus the quest's later steps up to its turn-in and the ways to
+-- them (steps of other quests done in between are not counted). Ways / flights belong to the quest they lead to.
+local WAYS = { travel = true, fly = true, hearth = true, learn = true }
+local function questLeft()
+	local s = steps and steps[G.idx]
+	if not s then return end
+	local q = s.q
+	if not q and WAYS[s.k] then
+		for j = G.idx + 1, math.min(#steps, G.idx + 6) do
+			if steps[j].q then q = steps[j].q break end
+			if not WAYS[steps[j].k] then break end
+		end
+	end
+	if not q then return end
+	local planned, spent = tonumber(s.s) or 0, G.stepSpent or 0
+	local left = math.max(0, planned - spent)
+	if s.k == "objective" and inLog(q) then
+		local need, have = 0, 0
+		for _, o in ipairs(C_QuestLog.GetQuestObjectives(q) or {}) do
+			local n = o.numRequired or 1
+			need = need + n; have = have + math.min(o.numFulfilled or (o.finished and n or 0), n)
+		end
+		if need > 0 then left = planned * (1 - have / need) end
+	end
+	local way = 0   -- ways waiting to be counted: only when the step after them is this quest's
+	for j = G.idx + 1, #steps do
+		local n_ = steps[j]
+		if WAYS[n_.k] then
+			way = way + (tonumber(n_.s) or 0)
+		else
+			if n_.q == q then left = left + way + (tonumber(n_.s) or 0) end
+			way = 0
+			if n_.q == q and n_.k == "turnin" then break end
+		end
+	end
+	return left
 end
 
 local function stepLine(s)
@@ -571,78 +766,209 @@ end
 local function objectiveLines(s)
 	local out = {}
 	if not s.q then return out end
+	-- an item to be used on the mobs (QuestItem.lua): said first, the button sits right of the window
+	-- (not "a and b and f()": that keeps only f's first value, name and icon were lost)
+	local itemId, itemName, itemIcon
+	if ns.QuestItem and inLog(s.q) then itemId, itemName, itemIcon = ns.QuestItem(s.q) end
+	if itemId and (s.k == "objective" or s.k == "grind") and not C_QuestLog.IsComplete(s.q) then
+		out[#out + 1] = ("|T%s:16|t |cffffd100%s benutzen|r |cff8e8e93(Button %s)|r")
+			:format(tostring(itemIcon or 134400), itemName or "Quest-Gegenstand", ns.questItemSide or "rechts")
+	end
 	if inLog(s.q) then
 		for _, o in ipairs(C_QuestLog.GetQuestObjectives(s.q) or {}) do
-			out[#out + 1] = (o.finished and "|cff34c759" or "|cffffffff") .. (o.text or "?") .. "|r"
+			out[#out + 1] = (o.finished and "|cff8e8e93- " or "|cffffffff- ") .. (o.text or "?") .. "|r"
 		end
 	elseif s.obj then
-		for _, o in ipairs(s.obj) do out[#out + 1] = (o.n or "?") .. (o.need and (": 0/" .. o.need) or "") end
+		for _, o in ipairs(s.obj) do out[#out + 1] = "- " .. (o.n or "?") .. (o.need and (": 0/" .. o.need) or "") end
 	end
 	return out
 end
 
+-- The window looks like Blizzard's objective tracker (28.11.2026: "typographically bad, minimally invasive"): no
+-- frame, a soft dark ground (stronger under the mouse); small gold step kind and the distance big on top, the quest
+-- big and white, its objectives like the tracker's (done ones grey), the rest small and dim; the height follows the
+-- content (empty lines take no room). The field names (win.head, name, objs, npc, next, timing, rest, xp, hint,
+-- dist, guideBtn) stay what the rest of the file writes to.
+local WIN_W = 300
+local function fontOr(name, fallback) return (rawget(_G, name) and name) or fallback end
+-- the next step right under the NPC (an arrow in front, no rule any more)
+local LAYOUT = { { "name", 4 }, { "who", 3 }, { "next", 4 }, { "objs", 6 }, { "npc", 4 }, { "hint", 6 } }
+-- the debug window under it (/m4lg debug): planned vs real time, the rest, XP/h, plan and guide
+local DLAYOUT = { { "timing", 0 }, { "rest", 2 }, { "xp", 2 }, { "stamp", 2 } }
+relayout = function()
+	if not win then return end
+	local h, prev = 10 + math.max(win.head:GetStringHeight() or 12, win.dist:GetStringHeight() or 0), win.head
+	for _, e in ipairs(LAYOUT) do
+		local key, gap = e[1], e[2]
+		local el = win[key]
+		local shown
+		if key == "rule" then
+			shown = (win.next:GetText() or "") ~= ""
+		else
+			shown = (el:GetText() or "") ~= ""
+		end
+		el:SetShown(shown)
+		if shown then
+			el:ClearAllPoints()
+			el:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -gap)
+			h = h + gap + (key == "rule" and 1 or (el:GetStringHeight() or 0))
+			prev = el
+		end
+	end
+	win:SetHeight(math.floor(h + 8 + 24 + 0.5))
+	-- the debug window
+	local dbg = win.dbg
+	if not dbg then return end
+	dbg:SetShown((G.debug and win:IsShown()) and true or false)
+	if not G.debug then return end
+	local dh, dprev = 8, nil
+	for _, e in ipairs(DLAYOUT) do
+		local el = win[e[1]]
+		local shown = (el:GetText() or "") ~= ""
+		el:SetShown(shown)
+		if shown then
+			el:ClearAllPoints()
+			if dprev then el:SetPoint("TOPLEFT", dprev, "BOTTOMLEFT", 0, -e[2]) else el:SetPoint("TOPLEFT", dbg, "TOPLEFT", 12, -8) end
+			dh = dh + (dprev and e[2] or 0) + (el:GetStringHeight() or 0)
+			dprev = el
+		end
+	end
+	dbg:SetHeight(math.floor(dh + 8 + 0.5))
+end
+
 local function build()
 	win = CreateFrame("Frame", "M4LGGuideFrame", UIParent, "BackdropTemplate")
-	win:SetSize(320, 284)
+	win:SetSize(WIN_W, 140)
 	win:SetFrameStrata("MEDIUM")
-	win:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-		edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
-	win:SetBackdropColor(0, 0, 0, 0.8)
+	win:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+	win:SetBackdropColor(0, 0, 0, 0.35)
+	win:SetScript("OnEnter", function(self) self:SetBackdropColor(0, 0, 0, 0.6) end)
+	win:SetScript("OnLeave", function(self) if not self:IsMouseOver() then self:SetBackdropColor(0, 0, 0, 0.35) end end)
 	win:SetClampedToScreen(true)
 	win:EnableMouse(true); win:SetMovable(true); win:RegisterForDrag("LeftButton")
 	win:SetScript("OnDragStart", win.StartMoving)
+	-- the window hangs at its top left corner (28.11.2026: anchored at its middle it grew up and down when its height
+	-- changed - the text jumped); an old position (another anchor) is turned into the top left one once
+	local function pinTopLeft(self)
+		local l, t = self:GetLeft(), self:GetTop()
+		if not (l and t) then return end
+		self:ClearAllPoints()
+		self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+		G.point = { "TOPLEFT", "BOTTOMLEFT", l, t }
+	end
 	win:SetScript("OnDragStop", function(self)
 		self:StopMovingOrSizing()
-		local p, _, rp, x, y = self:GetPoint()
-		G.point = { p, rp, x, y }
+		pinTopLeft(self)
 	end)
 	local pt = G.point
 	if pt then win:SetPoint(pt[1], UIParent, pt[2], pt[3], pt[4]) else win:SetPoint("RIGHT", UIParent, "RIGHT", -80, -200) end
+	if not (pt and pt[1] == "TOPLEFT" and pt[2] == "BOTTOMLEFT") then C_Timer.After(0, function() pinTopLeft(win) end) end
 
-	local function fs(font, x, y, w)
+	local function fs(font, wrap)
 		local t = win:CreateFontString(nil, "OVERLAY", font)
-		t:SetPoint("TOPLEFT", x, y); t:SetJustifyH("LEFT"); t:SetWidth(w or 240)
+		t:SetJustifyH("LEFT"); t:SetWidth(WIN_W - 24); t:SetWordWrap(wrap ~= false)
 		return t
 	end
-	win.head = fs("GameFontNormalSmall", 12, -10, 250)
-	win.head:SetWordWrap(false)   -- a long head wrapped into the step name below
-	win.name = fs("GameFontHighlight", 12, -26)
-	win.name:SetWordWrap(false)
-	win.npc = fs("GameFontHighlightSmall", 12, -44)
-	win.npc:SetWordWrap(false)
-	win.objs = fs("GameFontHighlightSmall", 12, -60)
-	win.next = fs("GameFontDisableSmall", 12, -130, 296)
-	win.timing = fs("GameFontHighlightSmall", 12, -182, 296)
-	win.rest = fs("GameFontNormalSmall", 12, -198, 296)
-	win.xp = fs("GameFontHighlightSmall", 12, -214, 296)
-	win.hint = fs("GameFontRedSmall", 12, -230, 296)
+	-- top: the step's kind and number (small, gold) left, the way still to go (big) right
+	win.head = fs("GameFontNormalSmall", false)
+	win.head:SetPoint("TOPLEFT", 12, -12); win.head:SetWidth(WIN_W - 110)
+	win.dist = win:CreateFontString(nil, "OVERLAY", fontOr("GameFontHighlightLarge", "GameFontHighlight"))
+	win.dist:SetPoint("TOPRIGHT", -28, -9); win.dist:SetJustifyH("RIGHT")
+	-- the quest (big, white, up to two lines), its objectives, then small and dim what else helps
+	win.name = fs(fontOr("GameFontHighlightMedium", "GameFontHighlight"))
+	if win.name.SetMaxLines then win.name:SetMaxLines(2) end
+	-- the NPC the step is about: gold, normal size, right under the quest
+	win.who = fs("GameFontNormal", false)
+	win.objs = fs("GameFontHighlightSmall")
+	if win.objs.SetSpacing then win.objs:SetSpacing(2) end
+	win.npc = fs("GameFontDisableSmall")
+	win.rule = win:CreateTexture(nil, "ARTWORK")
+	win.rule:SetColorTexture(1, 0.82, 0, 0.2); win.rule:SetSize(WIN_W - 24, 1); win.rule:Hide()   -- (not laid out any more)
+	win.next = fs("GameFontDisable")   -- the next step: normal size, grey (small was too small)
+	if win.next.SetSpacing then win.next:SetSpacing(1) end
+	win.hint = fs("GameFontRedSmall")
+	-- the debug window (off unless /m4lg debug): a window of its own, same ground, moved on its own (position kept in
+	-- G.dbgPoint; first time under the guide window); shown only while the guide window is
+	local dbg = CreateFrame("Frame", "M4LGDebugFrame", UIParent, "BackdropTemplate")
+	dbg:SetSize(WIN_W, 60)
+	dbg:SetFrameStrata("MEDIUM")
+	dbg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" }); dbg:SetBackdropColor(0, 0, 0, 0.35)
+	dbg:SetClampedToScreen(true)
+	dbg:EnableMouse(true); dbg:SetMovable(true); dbg:RegisterForDrag("LeftButton")
+	dbg:SetScript("OnDragStart", dbg.StartMoving)
+	dbg:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		-- top left as well: its height changes with its lines
+		local l, t = self:GetLeft(), self:GetTop()
+		if l and t then
+			self:ClearAllPoints(); self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+			G.dbgPoint = { "TOPLEFT", "BOTTOMLEFT", l, t }
+		end
+	end)
+	local dp = G.dbgPoint
+	if dp then dbg:SetPoint(dp[1], UIParent, dp[2], dp[3], dp[4])
+	else dbg:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", win:GetLeft() or 400, (win:GetBottom() or 300) - 3) end
+	dbg:Hide()
+	win:HookScript("OnHide", function() dbg:Hide() end)
+	win:HookScript("OnShow", function() if relayout then relayout() end end)
+	win.dbg = dbg
+	local function dfs(font)
+		local t_ = dbg:CreateFontString(nil, "OVERLAY", font)
+		t_:SetJustifyH("LEFT"); t_:SetWidth(WIN_W - 24)
+		return t_
+	end
+	win.timing = dfs("GameFontHighlightSmall")
+	win.rest = dfs("GameFontDisableSmall")
+	win.xp = dfs("GameFontDisableSmall")
+	win.stamp = dfs("GameFontDisableSmall")
 
 	win.arrow = win:CreateTexture(nil, "OVERLAY")
 	win.arrow:SetSize(42, 42)
 	win.arrow:SetPoint("TOPRIGHT", -14, -14)
 	win.arrow:SetTexture("Interface\\Minimap\\MinimapArrow")
 	-- the arrow is not shown (27.11.2026: the route on the minimap leads better); its logic still runs - waypoints,
-	-- arrival and the distance to go below. SHOW_ARROW = true brings it back.
+	-- arrival and the distance to go. SHOW_ARROW = true brings it back.
 	if not SHOW_ARROW then win.arrow.Show = win.arrow.Hide end
-	win.dist = win:CreateFontString(nil, "OVERLAY", SHOW_ARROW and "GameFontHighlightSmall" or "GameFontHighlight")
-	win.dist:SetPoint("TOP", win.arrow, SHOW_ARROW and "BOTTOM" or "TOP", 0, SHOW_ARROW and -2 or -6)
 
 	local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
-	close:SetPoint("TOPRIGHT", 2, 2); close:SetScale(0.8)
+	close:SetPoint("TOPRIGHT", 3, 3); close:SetScale(0.7)
 	close:SetScript("OnClick", function() G.shown = false; win:Hide() end)
-	local function btn(label, x, fn)
-		local b = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-		b:SetSize(26, 20); b:SetPoint("BOTTOMRIGHT", x, 8); b:SetText(label); b:SetScript("OnClick", fn)
+	-- back / on: the spellbook's page arrows, small, bottom right
+	local function arrowBtn(dir, x, fn)
+		local b = CreateFrame("Button", nil, win)
+		b:SetSize(22, 22); b:SetPoint("BOTTOMRIGHT", x, 5)
+		b:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. dir .. "Page-Up")
+		b:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. dir .. "Page-Down")
+		b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+		b:SetScript("OnClick", fn)
+		return b
 	end
-	btn(">", -10, function() if steps then setIndex(G.idx + 1, "skip") end end)
-	btn("<", -38, function() if steps then setIndex(G.idx - 1, "back") end end)
-	-- the guide shown; a click lists the character's guides to pick another one
-	local gb = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-	gb:SetSize(220, 20); gb:SetPoint("BOTTOMLEFT", 10, 8)
+	arrowBtn("Next", -6, function() if steps then setIndex(G.idx + 1, "skip") end end)
+	arrowBtn("Prev", -28, function() if steps then setIndex(G.idx - 1, "back") end end)
+	-- the guide shown, as plain small text; a click lists the character's guides to pick another one
+	local gb = CreateFrame("Button", nil, win)
+	gb:SetSize(WIN_W - 70, 18); gb:SetPoint("BOTTOMLEFT", 10, 7)
+	local gt = gb:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	gt:SetPoint("LEFT"); gt:SetPoint("RIGHT"); gt:SetJustifyH("LEFT"); gt:SetWordWrap(false)
+	gb:SetFontString(gt)
+	gb:SetScript("OnEnter", function() gt:SetTextColor(1, 1, 1) end)
+	gb:SetScript("OnLeave", function() gt:SetTextColor(1, 0.82, 0) end)
 	gb:SetScript("OnClick", function() toggleMenu() end)
-	local gt = gb:GetFontString()
-	if gt then gt:SetPoint("LEFT", 8, 0); gt:SetPoint("RIGHT", -8, 0); gt:SetJustifyH("LEFT"); gt:SetWordWrap(false) end
 	win.guideBtn = gb
+	-- the footer: the step's time against the plan ("5:19 / 8:02 · 1 min vor dem Plan"), small, left of the arrows
+	win.foot = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	win.foot:SetPoint("BOTTOMLEFT", 12, 10); win.foot:SetPoint("RIGHT", win, "RIGHT", -110, 0)
+	win.foot:SetJustifyH("LEFT"); win.foot:SetWordWrap(false)
+	-- "Bewerten": rate the quest of this step (rateMenu), small text left of the arrows
+	local rb = CreateFrame("Button", nil, win)
+	rb:SetSize(54, 16); rb:SetPoint("BOTTOMRIGHT", -54, 8)
+	local rt = rb:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	rt:SetPoint("RIGHT"); rt:SetText("Bewerten")
+	rb:SetFontString(rt)
+	rb:SetScript("OnEnter", function() rt:SetTextColor(1, 0.82, 0) end)
+	rb:SetScript("OnLeave", function() rt:SetTextColor(0.5, 0.5, 0.5) end)
+	rb:SetScript("OnClick", function() rateMenu(rb) end)
+	win.rateBtn = rb
 
 	local acc, accText = 0, 0
 	local function tick(_, el)
@@ -652,6 +978,7 @@ local function build()
 		if accText >= 2 then
 			accText = 0
 			if steps and steps[G.idx] then
+				followAhead()
 				if fits() then offSince = nil else offSince = offSince or GetTime() end
 				-- collecting for a quest that is only turned in (not in the log, so no progress to read): done when
 				-- the items are in the bags (plan: ni = { itemID, count, ... })
@@ -690,14 +1017,17 @@ local function build()
 			local flown, known, to = nil, nil, nil
 			if ns.Flight then flown, known, to = ns.Flight() end
 			local total = known or (s.k == "fly" and tonumber(s.s)) or nil
+			-- no take-off time from the recorder yet: the step's own clock
+			flown = flown or (s.k == "fly" and G.stepSpent) or nil
+			-- top right "5:19 / 8:02": flown / the whole flight (measured on this route before, else the plan's)
 			if flown then
-				-- under the arrow: the time left when known (the line below has the time flown)
-				win.dist:SetText(total and ("-" .. clockTime(math.max(0, total - flown))) or "")
-				win.npc:SetText(total and ("Flug %s · noch ca. %s%s"):format(clockTime(flown), clockTime(math.max(0, total - flown)),
-					known and "" or " (laut Plan)") or ("Flug %s%s"):format(clockTime(flown), to and (" nach " .. to) or ""))
+				win.dist:SetText(total and (clockTime(flown) .. " / " .. clockTime(total)) or clockTime(flown))
+				win.npc:SetText(total and ("noch ca. %s%s"):format(clockTime(math.max(0, total - flown)), known and "" or " (laut Plan)")
+					or (to and ("Flug nach " .. to) or ""))
 			else
-				win.dist:SetText("Flug ...")
+				win.dist:SetText("")
 			end
+			if relayout then C_Timer.After(0, relayout) end
 			return
 		end
 		if not s then win.arrow:Hide(); win.dist:SetText(""); return end
@@ -824,17 +1154,278 @@ goalText = function()
 	return ""
 end
 
+-- detours -------------------------------------------------------------------------------------------------------
+-- Off the plan's way (29.11.2026: "he should see by himself how I deviate - on the way to the prison in the marsh he
+-- should just say: fly to OG afterwards and take the zeppelin"): the way back to the current step - walk when it is
+-- near, else from the flight point nearest to the player to the one nearest to the step (ns.TaxiNodes, Horde), or
+-- first back to the step's continent.
+local CONT = { [1414] = "Kalimdor", [1415] = "die Östlichen Königreiche" }
+local BACK_WALK_YD = 1500
+
+-- point (x, y) of map m on continent map cm (nil when it lies elsewhere)
+local function onCont(m, x, y, cm)
+	if m == cm then return x, y end
+	if not (C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return end
+	local ok, cont, wp = pcall(C_Map.GetWorldPosFromMapPos, m, CreateVector2D(x, y))
+	if not (ok and cont and wp) then return end
+	local ok2, _, mp = pcall(C_Map.GetMapPosFromWorldPos, cont, wp, cm)
+	if not (ok2 and mp) then return end
+	local cx, cy = mp:GetXY()
+	if cx and cx >= 0 and cx <= 1 and cy >= 0 and cy <= 1 then return cx, cy end
+end
+
+local function nearestFP(cm, x, y)
+	local best, bd
+	for _, n in pairs(ns.TaxiNodes or {}) do
+		if n[1] == cm and not n[4]:find("^Generic") then
+			local d = vec(cm, x, y, n[2], n[3])
+			if d and (not bd or d < bd) then best, bd = n, d end
+		end
+	end
+	return best
+end
+
+local function fpName(n) return (n[4]:match("^([^,]+)")) end
+
+wayBack = function(s)
+	local m = s and ((s.path and s.path[1]) or s.m)
+	if not m then return nil end
+	local x, y = s.x, s.y
+	if s.path and s.path[2] then x, y = s.path[2], s.path[3] end
+	if not x then return nil end
+	for cm, contName in pairs(CONT) do
+		local tx, ty = onCont(m, x, y, cm)
+		if tx then
+			local px, py = playerOn(cm)
+			if not px then return ("Danach zurück nach %s, dann: %s"):format(contName, stepLine(s)) end
+			local d = vec(cm, px, py, tx, ty)
+			if d and d < BACK_WALK_YD then return "Danach zurück: " .. stepLine(s) end
+			local a, b = nearestFP(cm, px, py), nearestFP(cm, tx, ty)
+			if a and b and a ~= b then
+				return ("Danach: Flug %s > %s, dann: %s"):format(fpName(a), fpName(b), stepLine(s))
+			end
+			return "Danach zurück: " .. stepLine(s)
+		end
+	end
+end
+
+-- the level against the plan: only from 3 levels off, and only said, nothing else
+levelHint = function()
+	local pl = plannedLevel(G.idx)
+	if not pl then return nil end
+	local d = UnitLevel("player") - pl
+	if math.abs(d) < 3 then return nil end
+	return ("Du bist %d Stufen %s dem Plan – neu planen lohnt sich"):format(math.abs(d), d > 0 and "über" or "unter")
+end
+
+-- rating ---------------------------------------------------------------------------------------------------------
+-- The player rates the quest of the current step (or of the next quest step on the way): a recorder event "na"
+-- npc "Bewertung:<v>:<level>" goes to the planner (planner2.load_rec -> planner2_core hard_state: gruppe / bug are
+-- not planned solo any more, schwer only without mobs above the player). gruppe / bug: the quest's steps are passed
+-- over at once (stateDone); kept in G.rated.
+local RATINGS = {
+	{ "solo", "Allein gut machbar" },
+	{ "schwer", "Schwer, aber allein machbar" },
+	{ "gruppe", "Allein unmachbar – Gruppe nötig" },
+	{ "bug", "Verbuggt / geht nicht" },
+}
+local function rateQuest()
+	if not steps then return nil end
+	for j = G.idx, math.min(#steps, G.idx + 4) do
+		local s = steps[j]
+		if s and s.q and (s.k == "accept" or s.k == "objective" or s.k == "turnin") then return s.q, s.n end
+		if s and not MOVE[s.k] then break end
+	end
+end
+local rmenu
+rateMenu = function(anchor)
+	if rmenu and rmenu:IsShown() then rmenu:Hide(); return end
+	local q, qn = rateQuest()
+	if not q then return end
+	if not rmenu then
+		rmenu = CreateFrame("Frame", nil, win, "BackdropTemplate")
+		rmenu:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
+			edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+		rmenu:SetBackdropColor(0, 0, 0, 0.95)
+		rmenu:SetFrameStrata("DIALOG")
+		rmenu:EnableMouse(true)
+		rmenu.title = rmenu:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		rmenu.title:SetPoint("TOPLEFT", 12, -10); rmenu.title:SetWidth(236); rmenu.title:SetJustifyH("LEFT")
+		rmenu.rows = {}
+		for i, r in ipairs(RATINGS) do
+			local b = CreateFrame("Button", nil, rmenu)
+			b:SetSize(236, 20)
+			b:SetPoint("TOPLEFT", 12, -32 - (i - 1) * 22)
+			b:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight", "ADD")
+			local t = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+			t:SetPoint("LEFT", 4, 0); t:SetText(r[2])
+			b.v = r[1]
+			rmenu.rows[i] = b
+		end
+		rmenu:SetSize(260, 40 + #RATINGS * 22)
+	end
+	rmenu.title:SetText(qn or ("Quest " .. q))
+	for _, b in ipairs(rmenu.rows) do
+		b:SetScript("OnClick", function()
+			rmenu:Hide()
+			G.rated = G.rated or {}
+			G.rated[q] = b.v
+			if ns.Record then ns.Record({ e = "na", q = q, npc = ("Bewertung:%s:%d"):format(b.v, UnitLevel("player")) }) end
+			print(("|cff34c759m4lg|r: %s bewertet – geht beim nächsten Hochladen an den Planer."):format(qn or ("Quest " .. q)))
+			if b.v == "gruppe" or b.v == "bug" then
+				if C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q) then
+					print("|cff34c759m4lg|r: Der Guide überspringt sie. Brich sie im Questlog ab, dann ist der Platz frei.")
+				end
+				advance()
+			end
+			if refresh then refresh() end
+		end)
+	end
+	rmenu:ClearAllPoints()
+	rmenu:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 6, 4)
+	rmenu:Show()
+end
+
+-- dungeons ------------------------------------------------------------------------------------------------------
+-- In a dungeon / raid the window shows the run instead of the step (28.11.2026: "how much XP and gold it gives, as a
+-- preparation for later"): XP since entering (and the share of the level), gold (looted and sold, repairs off),
+-- time, XP/h. Each run is kept in M4LevelGuideDB.dungeonRuns (newest 100: name, instance id, level, start, seconds,
+-- xp, money) for the planner later. Leaving for a moment (dead, out to the vendor) and coming back within 15 min
+-- goes on with the same run. The step window stays when the current step itself lies in the instance.
+local RUN_KEEP, RUN_GAP = 100, 900
+local lastRun
+local function dungeonCheck()
+	local inside, kind = IsInInstance()
+	if inside and (kind == "party" or kind == "raid") then
+		if dRun then
+			local g = GetMoney()
+			if g and g > 0 then
+				if (dRun.money0 or 0) == 0 then dRun.money0 = g end   -- read during the loading screen: 0
+				dRun.money = g - dRun.money0
+			end
+			return
+		end
+		local name, _, _, _, _, _, _, instanceID = GetInstanceInfo()
+		if lastRun and lastRun.id == instanceID and time() - (lastRun.exitAt or 0) < RUN_GAP then
+			dRun, lastRun = lastRun, nil
+			dRun.t0 = GetTime() - (dRun.sec or 0)
+			dRun.exitAt = nil
+		else
+			dRun = { name = name, id = instanceID, kind = kind, lvl = UnitLevel("player"), at = date("%Y-%m-%d %H:%M:%S"),
+				xp = 0, money = 0, money0 = GetMoney(), sec = 0, t0 = GetTime() }
+		end
+	elseif dRun then
+		-- the gold is not read here: on the way out (loading screen) GetMoney() gave 0 and the run showed -49 g
+		-- (29.11.2026); the last value read inside counts
+		dRun.sec = GetTime() - dRun.t0
+		dRun.exitAt = time()
+		M4LevelGuideDB.dungeonRuns = M4LevelGuideDB.dungeonRuns or {}
+		local runs = M4LevelGuideDB.dungeonRuns
+		if not dRun.saved then
+			dRun.saved = true
+			runs[#runs + 1] = dRun
+			while #runs > RUN_KEEP do table.remove(runs, 1) end
+		end
+		lastRun, dRun = dRun, nil
+	end
+end
+
+local function coins(c)
+	if not GetCoinTextureString then return tostring(c) end
+	return (c < 0 and "-" or "") .. GetCoinTextureString(math.abs(c))
+end
+
+-- loot rolls (Loot.lua): for LOOT_SHOW seconds after the last roll event the dungeon view shows the newest item
+-- with every player's choice and number (highest first, the winner green, passed grey) and the older items' winners
+local LOOT_SHOW = 45
+local ROLLKIND = { need = "Bedarf", greed = "Gier", de = "Entzaubern", pass = "Passt" }
+local function fillLoot()
+	if not ns.LootRolls then return false end
+	local items, at = ns.LootRolls()
+	if not (items and items[1]) or GetTime() - (at or 0) > LOOT_SHOW then return false end
+	local e = items[1]
+	local rows = {}
+	for name, p in pairs(e.players) do rows[#rows + 1] = { key = name, name = p.display or name, kind = p.kind, roll = p.roll } end
+	local order = { need = 1, greed = 2, de = 3, pass = 4 }
+	table.sort(rows, function(a, b)
+		if (a.roll ~= nil) ~= (b.roll ~= nil) then return a.roll ~= nil end
+		if a.roll and b.roll and a.roll ~= b.roll then return a.roll > b.roll end
+		if (order[a.kind] or 9) ~= (order[b.kind] or 9) then return (order[a.kind] or 9) < (order[b.kind] or 9) end
+		return a.name < b.name
+	end)
+	local lines = {}
+	for _, r in ipairs(rows) do
+		local won = e.winner and r.key == e.winner
+		local col = won and "|cff34c759" or (r.kind == "pass" and "|cff8e8e93" or "|cffffffff")
+		lines[#lines + 1] = ("%s%s|r  %s%s"):format(col, r.name, ROLLKIND[r.kind] or r.kind or "",
+			r.roll and ("  |cffffd100" .. r.roll .. "|r") or "")
+	end
+	if #lines == 0 then lines[1] = "|cff8e8e93wird gewürfelt …|r" end
+	local older = {}
+	for k = 2, #items do
+		local o = items[k]
+		older[#older + 1] = ("%s: %s"):format(o.item or "?", o.winner or (o.done and "alle passen" or "läuft"))
+	end
+	win.head:SetText("Loot")
+	win.name:SetText(e.item or "?")
+	win.who:SetText(e.done and (e.winner and ((e.winnerShown or e.winner) .. " gewinnt") or "Alle passen") or "Würfeln läuft …")
+	win.objs:SetText(table.concat(lines, "\n"))
+	win.next:SetText(table.concat(older, "\n"))
+	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText("")
+	win.xp:SetText(xpLine())
+	win.foot:SetText(dRun and ("%s · %s XP"):format(dRun.name or "Dungeon", groupDigits(dRun.xp)) or "")
+	win.arrow:Hide(); win.dist:SetText("")
+	return true
+end
+
+-- true when the window shows the dungeon run (and filled it)
+local function fillDungeon()
+	if not dRun then return false end
+	local s = steps and steps[G.idx]
+	local m = s and ((s.path and s.path[1]) or s.m)
+	if m and C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") == m then return false end
+	dRun.sec = GetTime() - dRun.t0
+	if fillLoot() then return true end
+	local mx = UnitXPMax("player") or 0
+	win.head:SetText("Dungeon")
+	win.name:SetText(dRun.name or "Dungeon")
+	win.who:SetText(("Stufe %d · seit %s"):format(dRun.lvl or UnitLevel("player"), fmtTime(dRun.sec)))
+	local lines = {
+		("|cffffffffXP|r  %s%s"):format(groupDigits(dRun.xp), mx > 0 and (" (%d%% einer Stufe)"):format(math.floor(dRun.xp / mx * 100 + 0.5)) or ""),
+		("|cffffffffGold|r  %s"):format(coins(dRun.money)),
+	}
+	if dRun.sec >= 120 then
+		lines[#lines + 1] = ("|cffffffffpro Stunde|r  %s XP · %s"):format(groupDigits(dRun.xp / dRun.sec * 3600),
+			coins(math.floor(dRun.money / dRun.sec * 3600 / 100) * 100))
+	end
+	win.objs:SetText(table.concat(lines, "\n"))
+	win.next:SetText(steps and steps[G.idx] and ("|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12:0:-2|t danach: " .. stepLine(steps[G.idx])) or "")
+	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText("")
+	win.xp:SetText(xpLine())
+	win.foot:SetText("")
+	win.arrow:Hide(); win.dist:SetText("")
+	return true
+end
+
+local fill
 refresh = function()
 	if not win then return end
+	fill()
+	relayout()
+end
+fill = function()
 	if win.guideBtn then
 		win.guideBtn:SetText(plan and ("Guide: " .. tostring(plan.name or (plan.targetLevel and ("Stufe " .. plan.targetLevel)) or "Plan")) or "Guide: –")
-		win.guideBtn:SetShown(#guides > 0)
+		win.guideBtn:Hide()   -- the guide picker is not shown (/m4lg guides lists and picks them)
 	end
+	if win.rateBtn then win.rateBtn:SetShown(rateQuest() ~= nil and not dRun) end
+	if fillDungeon() then return end
 	if not steps then
 		win.head:SetText("m4-levelguide")
 		win.name:SetText("Kein Plan geladen")
 		win.npc:SetText('Auf der Website planen, Guide "Im Spiel aktivieren", dann /reload.')
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText(""); win.timing:SetText("")
+		win.who:SetText(""); win.stamp:SetText(""); win.foot:SetText("")
 		win.xp:SetText(xpLine())
 		win.arrow:Hide(); win.dist:SetText("")
 		return
@@ -845,14 +1436,15 @@ refresh = function()
 		win.name:SetText(plan.kind == "dungeon" and ("Guide fertig – " .. tostring(plan.dungeon or "Dungeon") .. " kann kommen") or "Plan fertig")
 		win.npc:SetText(goalText() .. "Plan vom " .. planStamp())
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText("")
+		win.who:SetText(""); win.stamp:SetText("")
 		win.xp:SetText(xpLine())
 		local d = G.delta or 0
-		win.timing:SetText(math.abs(d) < 60 and "Plan: im Takt geschafft"
+		win.foot:SetText(math.abs(d) < 60 and "Plan: im Takt geschafft"
 			or (d > 0 and ("Plan: %s länger gebraucht"):format(fmtTime(d)) or ("Plan: %s schneller"):format(fmtTime(-d))))
 		win.arrow:Hide(); win.dist:SetText("")
 		return
 	end
-	win.head:SetText(("Schritt %d/%d · %s  |cff8e8e93%s|r"):format(G.idx, #steps, KIND[s.k] or s.k, planStamp()))
+	win.head:SetText(KIND[s.k] or s.k)   -- the step number is in the debug window
 	-- no arrow character: the game font has none (it showed as a box)
 	win.name:SetText(s.k == "fly" and ((s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (s.n or "?"))
 	-- the quest's own time (Recorder.lua: online while open, accept -> objectives done) where no NPC is shown
@@ -864,22 +1456,32 @@ refresh = function()
 				or ("Quest offen seit %s%s"):format(fmtTime(sec), sinceAccept and "" or " (Annahme vor der Messung)")
 		end
 	end
-	if s.npc then
-		win.npc:SetText("NPC: " .. s.npc .. (qline ~= "" and ("  |cff8e8e93" .. qline .. "|r") or ""))
-	else
-		win.npc:SetText(qline)
+	-- the NPC: this step's, or - on the way there - the one of the next accept / turn-in
+	local who = s.npc
+	if not who and (s.k == "travel" or s.k == "fly" or s.k == "hearth" or s.k == "learn") then
+		for j = G.idx + 1, math.min(#steps, G.idx + 4) do
+			local n_ = steps[j]
+			if n_.k == "accept" or n_.k == "turnin" then who = n_.npc break end
+			if n_.k ~= "travel" and n_.k ~= "fly" and n_.k ~= "hearth" and n_.k ~= "learn" then break end
+		end
 	end
+	win.who:SetText(who or "")
+	win.npc:SetText(qline)
+	win.stamp:SetText(("Schritt %d / %d · Plan vom %s%s"):format(G.idx, #steps, planStamp(), plan.name and (" · " .. tostring(plan.name)) or ""))
 	win.objs:SetText(table.concat(objectiveLines(s), "\n"))
 	local nx = {}
-	for j = G.idx + 1, math.min(#steps, G.idx + 3) do nx[#nx + 1] = stepLine(steps[j]) end
+	-- an arrow texture in front (the game font has no arrow character)
+	for j = G.idx + 1, math.min(#steps, G.idx + 1) do nx[#nx + 1] = "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12:0:-2|t " .. stepLine(steps[j]) end
 	win.next:SetText(table.concat(nx, "\n"))
-	win.timing:SetText(timingLine(s))
+	local ql = questLeft()
+	win.foot:SetText(ql and ("Quest noch ca. %s"):format(ql < 60 and "1 min" or fmtTime(ql)) or "")
+	win.timing:SetText("")   -- (in the footer now)
 	local rest = 0
 	for j = G.idx, #steps do rest = rest + (tonumber(steps[j].s) or 0) end
 	local pl = plannedLevel(G.idx)
 	if plan.targetLevel then
-		win.rest:SetText(("Rest ca. %s bis Stufe %s%s"):format(fmtTime(rest), tostring(plan.targetLevel),
-			pl and (" · Plan hier: Stufe " .. pl) or ""))
+		win.rest:SetText(("Rest %s bis Stufe %s%s"):format(fmtTime(rest), tostring(plan.targetLevel),
+			pl and (" · laut Plan jetzt Stufe " .. pl) or ""))
 	else
 		win.rest:SetText(("Rest ca. %s · %s"):format(fmtTime(rest), plan.dungeon and ("Ziel: Eingang " .. plan.dungeon) or (plan.name or "Ziel")))
 	end
@@ -887,7 +1489,10 @@ refresh = function()
 	if naHint and naStep == G.idx then
 		win.hint:SetText(naHint)
 	elseif offSince and GetTime() - offSince > 20 then
-		win.hint:SetText("Plan passt nicht mehr – auf der Website neu planen, dann /reload")
+		-- a detour: no warning, just the way back into the plan (29.11.2026)
+		win.hint:SetText("|cffd8c9a3" .. (wayBack(s) or ("Danach zurück: " .. stepLine(s))) .. "|r")
+	elseif levelHint() then
+		win.hint:SetText("|cff8e8e93" .. levelHint() .. "|r")
 	elseif hold then
 		win.hint:SetText("|cffaaaaaa(von Hand zurück – > geht weiter)|r")
 	else
@@ -960,7 +1565,15 @@ selectGuide = function(g, byHand)
 		if not oldest or (p.at or 0) < (G.prog[oldest].at or 0) then oldest = id end
 	end
 	if n > PROG_KEEP and oldest then G.prog[oldest] = nil end
-	if byHand then G.sel = g.id end
+	if byHand then
+		G.sel, G.selNewest = g.id, nil
+		for _, o in ipairs(guides or {}) do
+			if not G.selNewest or tostring(o.createdAt or o.id) > tostring(G.selNewestAt or "") then
+				G.selNewest, G.selNewestAt = o.id, tostring(o.createdAt or o.id)
+			end
+		end
+		G.selNewestAt = nil
+	end
 	plan, steps = g, g.steps
 	G.idx = math.max(1, math.min(tonumber(G.idx) or 1, #steps + 1))
 	hold, offSince, naHint, naStep, visitedFor = false, nil, nil, nil, nil
@@ -1010,34 +1623,85 @@ toggleMenu = function()
 	menu:Show()
 end
 
+-- the game's fonts (Friz Quadrata) have no glyphs for arrows and some symbols and draw a box instead
+-- (28.11.2026: guide name "Stufe 54 → 60"); the texts from the companion are cleaned once when loading
+local GLYPH = { ["→"] = "-", ["⇒"] = "-", ["➜"] = "-", ["➔"] = "-", ["←"] = "<-", ["↔"] = "<->",
+	["≈"] = "ca. ", ["≤"] = "<=", ["≥"] = ">=", ["✓"] = "ok", ["✔"] = "ok", ["✗"] = "x", ["…"] = "..." }
+local function cleanText(t, seen)
+	seen = seen or {}
+	if seen[t] then return end
+	seen[t] = true
+	for k, v in pairs(t) do
+		if type(v) == "string" and v:find("[\226-\244]") then
+			for from, to in pairs(GLYPH) do v = v:gsub(from, to) end
+			t[k] = v
+		elseif type(v) == "table" then
+			cleanText(v, seen)
+		end
+	end
+end
+
 -- start --------------------------------------------------------------------------------------------------------
+local dungeonTicker
 local function load()
 	quietUntil = GetTime() + 5   -- steps already done are passed over now: no sound for them
 	M4LevelGuideDB = M4LevelGuideDB or {}
 	M4LevelGuideDB.guide = M4LevelGuideDB.guide or {}
 	G = M4LevelGuideDB.guide
 	guides = collect(M4LevelGuideData)
+	-- of each kind only the newest: every plan made on the website stays active there, so four "Stufe 54 - 60" piled
+	-- up in the list and the window kept the oldest (28.11.2026); dungeon / goal guides keep their own newest
+	local newestOf, keep = {}, {}
+	local function at(g) return tostring(g.createdAt or g.id) end
+	for _, g in ipairs(guides) do
+		local k = g.kind or "level"
+		if not newestOf[k] or at(g) > at(newestOf[k]) then newestOf[k] = g end
+	end
+	for _, g in ipairs(guides) do if newestOf[g.kind or "level"] == g then keep[#keep + 1] = g end end
+	guides = keep
+	cleanText(guides)
 	plan, steps = nil, nil
-	-- the guide picked last (G.sel), else the one shown before (G.planId), else the first
+	-- the newest guide (the plan just made on the website); a guide picked by hand (/m4lg guides <n>) holds only
+	-- until a newer one comes (28.11.2026: with the guide button gone the pick of 19:49 stuck and three newer plans
+	-- never showed)
+	local newest
+	for _, g in ipairs(guides) do
+		if not newest or tostring(g.createdAt or g.id) > tostring(newest.createdAt or newest.id) then newest = g end
+	end
 	local pick
-	for _, g in ipairs(guides) do if g.id == G.sel then pick = g end end
-	if not pick then for _, g in ipairs(guides) do if g.id == G.planId then pick = g end end end
-	pick = pick or guides[1]
+	if G.sel and newest and G.selNewest == newest.id then
+		for _, g in ipairs(guides) do if g.id == G.sel then pick = g end end
+	end
+	if not pick then G.sel, G.selNewest = nil, nil end
+	pick = pick or newest
 	if pick then
 		if G.shown == nil then G.shown = true end
 		selectGuide(pick)
 	end
-	if G.shown and steps then show(true) end
+	-- the dungeon run: checked every 2 s (and the window with it while one goes on)
+	if not dungeonTicker then
+		dungeonTicker = C_Timer.NewTicker(2, function()
+			pcall(dungeonCheck)
+			if dRun and win and win:IsShown() and refresh then pcall(refresh) end
+		end)
+		pcall(dungeonCheck)
+	end
+	-- shown also without a plan: "no plan loaded" with what to do (28.11.2026: a /reload while the companion was
+	-- writing the new plan found none and the window just vanished)
+	if G.shown ~= false then show(true) end
 end
 
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
+f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 f:RegisterEvent("QUEST_ACCEPTED")
 f:RegisterEvent("QUEST_TURNED_IN")
 f:RegisterEvent("QUEST_LOG_UPDATE")
 f:RegisterEvent("GOSSIP_SHOW")
 f:RegisterEvent("QUEST_GREETING")
 f:RegisterEvent("QUEST_PROGRESS")
+f:RegisterEvent("PLAYER_TARGET_CHANGED")
+f:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
 f:RegisterEvent("PLAYER_XP_UPDATE")
 local loaded, logPending = false, false
 local function logLater() logPending = false; ns.Time("guide:questlog", onLog) end
@@ -1059,6 +1723,12 @@ local function onEvent(_, ev, a, b)
 		C_Timer.After(0.5, logLater)
 	elseif ev == "GOSSIP_SHOW" or ev == "QUEST_GREETING" then
 		onNpc(ev)
+	elseif ev == "PLAYER_TARGET_CHANGED" then
+		pcall(onUnitSeen, "target")
+	elseif ev == "ZONE_CHANGED_NEW_AREA" then
+		if steps and G then C_Timer.After(1, function() pcall(followAhead) end) end
+	elseif ev == "UPDATE_MOUSEOVER_UNIT" then
+		pcall(onUnitSeen, "mouseover")
 	elseif ev == "QUEST_PROGRESS" then
 		onProgress()
 	end
@@ -1068,12 +1738,27 @@ if ns.On then
 	ns.On("landed", function(from, to) if steps then onLanded(from, to) end end)
 	ns.On("hearth", function() if steps then onHearth() end end)
 	ns.On("taximap", function() if steps then onTaxiMap() end end)
+	ns.On("lootroll", function() if dRun and win and win:IsShown() and refresh then refresh() end end)
 end
 
 -- for the map route (MapRoute.lua): the plan's steps and the current step
 ns.GuideState = function() return steps, G and G.idx, plan and plan.id end
 -- the guide shown (MapRoute.lua: its mobs and drop chances for the nameplates)
 ns.CurrentPlan = function() return plan end
+-- for the plan window (PlanView.lua) and the minimap button (Minimap.lua)
+ns.GuideAPI = {
+	stepLine = function(s) return stepLine(s) end,
+	fmtTime = function(sec) return fmtTime(sec) end,
+	objectiveLines = function(s) return objectiveLines(s) end,
+	plannedLevel = function(i) return plannedLevel(i) end,
+	-- go to step i by hand (from the plan window): like > / <, a step back holds the guide there
+	jump = function(i)
+		if not (steps and G) then return end
+		setIndex(i, i < G.idx and "back" or "skip")
+		show(true)
+	end,
+	toggle = function() if G then show(not G.shown) end end,
+}
 
 -- /m4lg guide | skip | back | guides [n] (dispatcher in Names.lua)
 M4LG_GuideCmd = function(cmd, arg)
@@ -1106,5 +1791,9 @@ M4LG_GuideCmd = function(cmd, arg)
 		if steps then setIndex(G.idx + 1, "skip") end
 	elseif cmd == "back" then
 		if steps then setIndex(G.idx - 1, "back") end
+	elseif cmd == "debug" then
+		G.debug = not G.debug or nil
+		show(true)
+		print("|cff34c759m4lg|r: Debug-Fenster (Zeiten, Rest, XP/h) " .. (G.debug and "an" or "aus"))
 	end
 end
