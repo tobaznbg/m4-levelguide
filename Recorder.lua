@@ -149,6 +149,20 @@ local function pct(cur, mx)
 	return math.floor(cur * 100 / mx + 0.5)
 end
 local function hpPct() return pct(UnitHealth("player"), UnitHealthMax("player")) end
+-- Which unit values does the client keep secret where? Forever (Midnight addon rules) hid the player's health in
+-- fights and regeneration (regen events without h0 / h1, 0.8-0.9.2) and every NPC's max health (npcd without hx).
+-- Once per session and context: { e = "sec", w = "cbt" | "ooc", h, hm, p, th, thm }  1 = secret, 0 = readable,
+-- nil = no such unit. Only reports - a secret value is never worked around.
+local secSeen = {}
+local function probeSecret(w)
+	if secSeen[w] or issecretvalue == nil then return end
+	secSeen[w] = true
+	local function s(v) if v == nil then return nil end return issecretvalue(v) and 1 or 0 end
+	local hasT = UnitExists("target")
+	push({ e = "sec", w = w, h = s(UnitHealth("player")), hm = s(UnitHealthMax("player")),
+		p = s(UnitPower("player")), th = hasT and s(UnitHealth("target")) or nil,
+		thm = hasT and s(UnitHealthMax("target")) or nil })
+end
 -- the primary power in percent and its type (0 mana, 1 rage, 3 energy)
 local function powPct()
 	local pt = open(UnitPowerType("player")) or 0
@@ -424,7 +438,8 @@ end
 
 -- regeneration ---------------------------------------------------------------------------------------------------
 -- After a fight: how long until health (and mana) are full again, from where, eating / drinking in between.
---   { e = "regen", d, h0, p0, h1, p1, pt, eat, ok, afk }   ok = false: a new fight / death / 10 min came first
+--   { e = "regen", d, h0, p0, h1, p1, pt, eat, ok, afk, hs }   ok = false: a new fight / death / 10 min came first;
+--   hs = the player's health was secret (0.9.3+): "full" cannot be seen, d runs to the next fight / 10 min
 local regen, regenTicker
 local eatStart, eatH0, eatP0, eatKind
 local function isFull(h, p, pt)
@@ -435,7 +450,7 @@ local function endRegen(ok)
 	if not regen then return end
 	local p, pt = powPct()
 	push({ e = "regen", d = round(now() - regen.t0, 0), h0 = regen.h0, p0 = regen.p0, h1 = hpPct(), p1 = p, pt = pt,
-		eat = regen.eat or nil, ok = ok and true or false, afk = regen.afk or nil })
+		eat = regen.eat or nil, ok = ok and true or false, afk = regen.afk or nil, hs = regen.hs or nil })
 	regen = nil
 end
 local function regenTick()
@@ -443,8 +458,11 @@ local function regenTick()
 	if UnitIsDeadOrGhost("player") then endRegen(false); return end
 	if isAFK() then regen.afk = true end
 	if eatStart then regen.eat = true end
+	probeSecret("ooc")
 	local p, pt = powPct()
-	if isFull(hpPct(), p, pt) then endRegen(true)
+	local h = hpPct()
+	if h == nil then regen.hs = true end   -- health secret: "full" cannot be seen, the event ends as ok = false
+	if isFull(h, p, pt) then endRegen(true)
 	elseif now() - regen.t0 > 600 then endRegen(false) end
 end
 local function startRegen()
@@ -470,6 +488,7 @@ local function startCombat()
 		c = unitCls("target")
 	end
 	fight = { t0 = now(), h0 = h, p0 = p, pt = pt, hm = h, n = 0, mx = 0, id = id, l = l, c = c, m = m, x = x, y = y }
+	probeSecret("cbt")
 	if combatTicker then combatTicker:Cancel() end
 	combatTicker = C_Timer.NewTicker(1, combatTick)
 	C_Timer.After(0.2, combatTick)
