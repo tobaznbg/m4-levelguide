@@ -442,10 +442,15 @@ local function buildMinimap()
 		end
 		miniSpotFor = idx
 	end
+	-- collecting: the places are the way - the next one big and on the edge when out of range. No line, no other
+	-- destination (30.11.2026, Verbreitete Verderbnis: the step has no walk of its own, so the next step's walk to
+	-- the flight master and the objective after the flight were drawn and hid the next pond on the edge)
+	if #miniSpots > 0 then miniColor = COLOR.objective return end
 	-- the way: this step's; a step without one (accept / turn in right at the NPC) shows the next way already -
-	-- otherwise there is nothing to see but the symbol under the player's own arrow
+	-- otherwise there is nothing to see but the symbol under the player's own arrow. Not an objective: its area is
+	-- where the player is to be, the next walk only starts when it is done
 	local w = s
-	if not (s.path and s.path[1]) then
+	if not (s.path and s.path[1]) and s.k ~= "objective" then
 		for j = idx + 1, math.min(#steps, idx + 8) do
 			local n = steps[j]
 			if n.k == "fly" or n.k == "hearth" then break end
