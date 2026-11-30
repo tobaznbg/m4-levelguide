@@ -557,17 +557,25 @@ end
 -- (its time, the stats); the walk is only shown.
 local AWAY_YD, BACK_YD = 250, 120
 local away = nil
-local function areaDist(t)
-	local best
-	if t.pts and t.pts[1] then
-		local pm = t.pts[1]
-		local px, py = playerOn(pm)
-		if not px then return nil end
-		for i = 2, #t.pts - 1, 2 do
-			local d = vec(pm, px, py, t.pts[i], t.pts[i + 1])
-			if d and (not best or d < best) then best = d end
-		end
+-- the area is every place of the step: its mobs' / objects' spawns (pts) and its farm walk (path) - the walk can
+-- lead on into the next zone where pts had no points (30.11.2026, Aktivität der Winterfelle: the mobs of Winterfall
+-- Village in Winterspring were cut from pts of the Felwood step, the player there was told to go back)
+local function nearestOf(list, best)
+	if not (list and list[1]) then return best, true end
+	local pm = list[1]
+	local px, py = playerOn(pm)
+	if not px then return best, false end
+	for i = 2, #list - 1, 2 do
+		local d = vec(pm, px, py, list[i], list[i + 1])
+		if d and (not best or d < best) then best = d end
 	end
+	return best, true
+end
+local function areaDist(t)
+	local best, ok1 = nearestOf(t.pts, nil)
+	local ok2
+	best, ok2 = nearestOf(t.path, best)
+	if not best and not (ok1 and ok2) then return nil end
 	if not best and t.m and t.x then
 		local px, py = playerOn(t.m)
 		if not px then return nil end
