@@ -361,6 +361,7 @@ end
 -- quests of the plan seen in the log (G.held) that left it without being turned in are dropped (G.dropped): the
 -- turn-in clears the log too, so a quest only counts as dropped when it is still not flagged done a few seconds later
 -- (QUEST_TURNED_IN and the completed flag can come after the log update)
+local pendingDrop = {}
 local function watchDropped()
 	if not steps or not G then return end
 	G.held, G.dropped = G.held or {}, G.dropped or {}
@@ -374,8 +375,10 @@ local function watchDropped()
 			seen[q] = true
 			if inLog(q) then
 				G.held[q], G.dropped[q] = true, nil
-			elseif held(q) and not G.dropped[q] and not flagged(q) then
+			elseif held(q) and not G.dropped[q] and not flagged(q) and not pendingDrop[q] then
+				pendingDrop[q] = true
 				C_Timer.After(3, function()
+					pendingDrop[q] = nil
 					if held(q) and not inLog(q) and not flagged(q) and not G.dropped[q] then
 						G.dropped[q] = true
 						print(("|cffff8800m4-levelguide:|r Quest %s ist nicht mehr im Log (abgebrochen) - ihre Schritte werden übersprungen. Nimmst du sie neu an, kommen sie zurück."):format(t.n or tostring(q)))
@@ -1080,6 +1083,9 @@ local function build()
 		if accText >= 2 then
 			accText = 0
 			if steps and steps[G.idx] then
+				-- also here, not only on QUEST_LOG_UPDATE: the one at login comes before the plan is loaded, and a
+				-- quest dropped while the addon was older never fires one again
+				watchDropped()
 				followAhead()
 				if fits() then offSince = nil else offSince = offSince or GetTime() end
 				-- a collecting step: done when its items are in the bags (itemsInBags), whether the quest is in the
