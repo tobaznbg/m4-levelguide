@@ -68,6 +68,11 @@ ICONS = {
 <path d="M22 22 L42 42 M42 22 L22 42" stroke="#fff1e8" stroke-width="5"/>
 <path d="M16 24 Q20 14 30 11" stroke="#ffb3a0" stroke-width="2.4" fill="none"/>""",
     "grind": f'<g transform="rotate(40 32 32)">{SWORD}</g><g transform="rotate(-40 32 32)">{SWORD}</g>',
+    # leave the cave: a stone arch with a dark opening, a gold arrow coming out of it
+    "cave": """<path d="M4 60 L4 34 Q4 6 32 6 Q60 6 60 34 L60 60 Z" fill="url(#st)" stroke-width="3.5"/>
+<path d="M10 30 Q14 14 30 11" stroke="#e4e6ea" stroke-width="2.4" fill="none" opacity="0.8"/>
+<path d="M15 60 L15 37 Q15 19 32 19 Q49 19 49 37 L49 60 Z" fill="#1b1612" stroke-width="3"/>
+<path d="M20 42 L38 42 L38 32 L56 47 L38 62 L38 52 L20 52 Z" fill="url(#g)" stroke-width="3"/>""",
 }
 
 

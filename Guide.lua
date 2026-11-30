@@ -1697,9 +1697,10 @@ fill = function()
 		local n_ = steps[G.idx + 1]
 		if n_ and n_.k == "accept" then head = "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:-1|t Laufen zur Annahme"
 		elseif n_ and n_.k == "turnin" then head = "|TInterface\\GossipFrame\\ActiveQuestIcon:13:13:0:-1|t Laufen zur Abgabe" end
-		-- in a cave the route is the one outside: first out (ns.InCave, Core.lua; no arrow and distance, see tick)
-		if ns.InCave and ns.InCave() then head = "Höhle verlassen" end
 	end
+	-- in a cave the route is the one outside: only "Höhle verlassen" with its own symbol - no quest, NPC or
+	-- portrait (that mixed the next NPC into it); no arrow and distance either (tick). Core.lua: ns.InCave
+	local cave = s.k == "travel" and ns.InCave and ns.InCave()
 	win.head:SetText(head)
 	win.name:SetText(s.k == "fly" and (qicon .. (s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (qicon .. name))
 	-- the quest's own time (Recorder.lua: online while open, accept -> objectives done) where no NPC is shown
@@ -1731,6 +1732,11 @@ fill = function()
 		local k, nm = killNpc(s)
 		if k then who, whoId = nm and ("Töten: " .. nm) or "Töten: …", k end
 	end
+	if cave then
+		head, who, whoId, qline = "", nil, nil, ""
+		win.name:SetText("|TInterface\\AddOns\\m4-levelguide\\media\\icons\\cave:16:16:0:-1|t Höhle verlassen")
+	end
+	win.head:SetText(head)
 	win.who:SetText(who or "")
 	showPortrait(who and whoId)
 	win.npc:SetText(qline)
@@ -1738,7 +1744,7 @@ fill = function()
 	win.objs:SetText(table.concat(objectiveLines(s), "\n"))
 	-- no next step any more (29.11.2026: "the next step confuses completely") - only the current one is shown
 	win.next:SetText("")
-	local ql = questLeft()
+	local ql = not cave and questLeft()
 	win.foot:SetText(ql and ("Quest noch ca. %s"):format(ql < 60 and "1 min" or fmtTime(ql)) or "")
 	win.timing:SetText("")   -- (in the footer now)
 	local rest = 0
