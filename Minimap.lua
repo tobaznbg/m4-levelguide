@@ -39,7 +39,9 @@ local function create()
 	border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
 
 	button:SetScript("OnClick", function(_, mouse)
-		if mouse == "RightButton" then
+		if IsShiftKeyDown() and ns.SettingsToggle then
+			ns.SettingsToggle()
+		elseif mouse == "RightButton" then
 			if ns.GuideAPI then ns.GuideAPI.toggle() end
 		elseif ns.PlanView then
 			ns.PlanView.Toggle()
@@ -69,6 +71,7 @@ local function create()
 			GameTooltip:AddLine("Kein Plan geladen", 0.8, 0.8, 0.8)
 		end
 		GameTooltip:AddLine("Linksklick: Plan  ·  Rechtsklick: Schritt-Fenster", 0.6, 0.6, 0.6)
+		GameTooltip:AddLine("Shift+Klick: Einstellungen", 0.6, 0.6, 0.6)
 		GameTooltip:Show()
 	end)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)

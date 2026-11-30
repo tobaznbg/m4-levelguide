@@ -111,6 +111,7 @@ SlashCmdList.M4LG = function(msg)
 	local cmd = (msg or ""):lower()
 	if cmd:match("^names") then start()
 	elseif cmd:match("^session") then M4LG_Session()
+	elseif cmd:match("^einst") or cmd:match("^settings") or cmd:match("^optionen") then if M4LG_SettingsToggle then M4LG_SettingsToggle() end
 	elseif cmd:match("^plan") then if M4LG_PlanToggle then M4LG_PlanToggle() end
 	elseif cmd:match("^guides") then M4LG_GuideCmd("guides", cmd:match("^guides%s+(%d+)"))
 	elseif cmd:match("^guide") then M4LG_GuideCmd("guide")
@@ -144,6 +145,7 @@ SlashCmdList.M4LG = function(msg)
 		M4LevelGuideDB.castChat = not M4LevelGuideDB.castChat or nil
 		print("|cff34c759m4lg|r: Zauber im Chat " .. (M4LevelGuideDB.castChat and "an" or "aus") .. " (aufgezeichnet wird immer).")
 	else
+		print("|cff34c759m4lg|r: /m4lg einstellungen  – Einstellungen (auch Shift+Klick auf den Minimap-Knopf)")
 		print("|cff34c759m4lg|r: /m4lg guide  – Schritt-Fenster an/aus;  /m4lg skip / back  – Schritt vor / zurück")
 		print("|cff34c759m4lg|r: /m4lg guides  – aktive Guides zeigen und wählen;  /m4lg guides 2  – Guide 2 zeigen")
 		print("|cff34c759m4lg|r: /m4lg karte  – Route der nächsten Schritte auf der Weltkarte an/aus")

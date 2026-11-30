@@ -750,8 +750,11 @@ local function updatePlate(unit)
 		holder.tex:SetTexture(PLATE_ICON[kind])
 		holder.tex:SetTexCoord(unpack(PLATE_COORD[kind] or PLATE_COORD[1]))
 	end
-	-- no drop chance next to the bag (30.11.2026: wanted without it); the guide window still shows it
-	holder.txt:SetText("")
+	-- the drop chance next to the bag only when the player wants it (Settings.lua, Immersion, default off)
+	local pct, corpses, fromAll
+	if kind == 2 and ns.Setting and ns.Setting("plateChance") then pct, corpses, fromAll = dropChance(npc, kindQ, kindItem) end
+	-- white: from all players, grey: only from own loot so far
+	holder.txt:SetText(pct and ((fromAll and "|cffffffff" or "|cffb0b0b0") .. pct .. "%|r") or "")
 	holder:Show()
 	plateDiag("shown", ("visible %s at %s,%s tex %s"):format(tostring(holder:IsVisible()), tostring(holder:GetLeft()),
 		tostring(holder:GetTop()), tostring(holder.tex:GetTexture())))
@@ -771,6 +774,11 @@ if ns.On then
 		plateMobs, planDrops = nil, nil
 		pcall(updateAllPlates)
 	end)end
+
+-- the drop chance switched on / off in the settings: all plates anew
+if ns.On then
+	ns.On("settings", function(key) if key == "plateChance" then pcall(updateAllPlates) end end)
+end
 
 local plateFrame = CreateFrame("Frame")
 plateFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
