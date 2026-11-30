@@ -40,6 +40,17 @@ local function inLog(q)
 	end
 	return C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(q) or false
 end
+-- a collecting step (plan: ni = { itemID, count, ... }) is done once those items are in the bags: they are what the
+-- step gathers, not the quest's own objectives (source items turned into the objective elsewhere, e.g. slime samples
+-- tested in Undercity, or the items of a quest that is only turned in)
+local function itemsInBags(ni)
+	if not ni or #ni < 2 or not GetItemCount then return false end
+	for i = 1, #ni - 1, 2 do
+		if (GetItemCount(ni[i]) or 0) < (ni[i + 1] or 1) then return false end
+	end
+	return true
+end
+
 local function objectivesDone(q)
 	if not inLog(q) then return false end
 	if C_QuestLog.IsComplete(q) then return true end
@@ -70,7 +81,7 @@ local function stateDone(s)
 	if s.q and G and G.rated and (G.rated[s.q] == "gruppe" or G.rated[s.q] == "bug")
 		and (s.k == "accept" or s.k == "objective" or s.k == "turnin") then return true end
 	if s.k == "accept" then return s.q and (flagged(s.q) or inLog(s.q))
-	elseif s.k == "objective" then return s.q and (flagged(s.q) or objectivesDone(s.q))
+	elseif s.k == "objective" then return s.q and (flagged(s.q) or objectivesDone(s.q) or (s.ni ~= nil and itemsInBags(s.ni)))
 	elseif s.k == "turnin" then return s.q and flagged(s.q)
 	elseif s.k == "learn" then return knowsTaxi(s)
 	elseif s.k == "abandon" then return s.q and not inLog(s.q) end   -- the planner frees the quest log: done once it is gone
@@ -1035,15 +1046,11 @@ local function build()
 			if steps and steps[G.idx] then
 				followAhead()
 				if fits() then offSince = nil else offSince = offSince or GetTime() end
-				-- collecting for a quest that is only turned in (not in the log, so no progress to read): done when
-				-- the items are in the bags (plan: ni = { itemID, count, ... })
+				-- a collecting step: done when its items are in the bags (itemsInBags), whether the quest is in the
+				-- log or not - looting fires no quest event when the item is not the quest's own objective
 				local s = steps[G.idx]
-				if s.k == "objective" and s.ni and s.q and not inLog(s.q) and GetItemCount then
-					local all = #s.ni > 0
-					for i = 1, #s.ni - 1, 2 do
-						if (GetItemCount(s.ni[i]) or 0) < (s.ni[i + 1] or 1) then all = false break end
-					end
-					if all then setIndex(G.idx + 1); advance(); return end
+				if s.k == "objective" and s.ni and s.q and itemsInBags(s.ni) then
+					setIndex(G.idx + 1); advance(); return
 				end
 			end
 			refresh()
