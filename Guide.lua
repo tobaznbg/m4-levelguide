@@ -80,6 +80,9 @@ local function stateDone(s)
 	-- a quest the player rated not soloable (rateMenu): its steps are passed over
 	if s.q and G and G.rated and (G.rated[s.q] == "gruppe" or G.rated[s.q] == "bug")
 		and (s.k == "accept" or s.k == "objective" or s.k == "turnin") then return true end
+	-- a quest the player dropped (abandoned, or its items destroyed) after having it in the log: its objective and
+	-- turn-in steps can no longer be done - passed over until it is accepted again (watchDropped)
+	if s.q and G and G.dropped and G.dropped[s.q] and (s.k == "objective" or s.k == "turnin") then return true end
 	if s.k == "accept" then return s.q and (flagged(s.q) or inLog(s.q))
 	elseif s.k == "objective" then return s.q and (flagged(s.q) or objectivesDone(s.q) or (s.ni ~= nil and itemsInBags(s.ni)))
 	elseif s.k == "turnin" then return s.q and flagged(s.q)
@@ -355,7 +358,40 @@ local function progressOf(q)
 	return sum
 end
 
+-- quests of the plan seen in the log (G.held) that left it without being turned in are dropped (G.dropped): the
+-- turn-in clears the log too, so a quest only counts as dropped when it is still not flagged done a few seconds later
+-- (QUEST_TURNED_IN and the completed flag can come after the log update)
+local function watchDropped()
+	if not steps or not G then return end
+	G.held, G.dropped = G.held or {}, G.dropped or {}
+	-- held before this was kept: the recorder's quest times have an entry for every quest it saw in the log (not
+	-- an accept step behind the current one: a quest only turned in is never in the log)
+	local function held(q) return G.held[q] or (ns.QuestTime and ns.QuestTime(q) ~= nil) end
+	local seen = {}
+	for _, t in ipairs(steps) do
+		local q = t.q
+		if q and not seen[q] then
+			seen[q] = true
+			if inLog(q) then
+				G.held[q], G.dropped[q] = true, nil
+			elseif held(q) and not G.dropped[q] and not flagged(q) then
+				C_Timer.After(3, function()
+					if held(q) and not inLog(q) and not flagged(q) and not G.dropped[q] then
+						G.dropped[q] = true
+						print(("|cffff8800m4-levelguide:|r Quest %s ist nicht mehr im Log (abgebrochen) - ihre Schritte werden übersprungen. Nimmst du sie neu an, kommen sie zurück."):format(t.n or tostring(q)))
+						advance()
+						if refresh then refresh() end
+					end
+				end)
+			elseif flagged(q) then
+				G.held[q] = nil
+			end
+		end
+	end
+end
+
 local function onLog()
+	watchDropped()
 	local s = steps and steps[G.idx]
 	if s and s.k == "objective" and s.q and objectivesDone(s.q) then setIndex(G.idx + 1) end
 	-- still walking to an objective area, but the quest already moved (first item looted, first mob killed): the
