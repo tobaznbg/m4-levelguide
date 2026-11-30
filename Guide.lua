@@ -1254,12 +1254,14 @@ wayBack = function(s)
 			local px, py = playerOn(cm)
 			if not px then return ("Danach zurück nach %s, dann: %s"):format(contName, stepLine(s)) end
 			local d = vec(cm, px, py, tx, ty)
-			if d and d < BACK_WALK_YD then return "Danach zurück: " .. stepLine(s) end
+			-- in walking range nothing to say: distance and arrow show the way (30.11.2026: "Danach zurück: <the step
+			-- itself>" while walking to it was nonsense)
+			if d and d < BACK_WALK_YD then return nil end
 			local a, b = nearestFP(cm, px, py), nearestFP(cm, tx, ty)
 			if a and b and a ~= b then
 				return ("Danach: Flug %s > %s, dann: %s"):format(fpName(a), fpName(b), stepLine(s))
 			end
-			return "Danach zurück: " .. stepLine(s)
+			return nil
 		end
 	end
 end
@@ -1697,11 +1699,13 @@ fill = function()
 		win.rest:SetText(("Rest ca. %s · %s"):format(fmtTime(rest), plan.dungeon and ("Ziel: Eingang " .. plan.dungeon) or (plan.name or "Ziel")))
 	end
 	win.xp:SetText(xpLine())
+	-- a detour: no warning, just the way back into the plan (29.11.2026) - only when it needs a flight or another
+	-- continent; in walking range the window's distance says enough
+	local back = offSince and GetTime() - offSince > 20 and wayBack(s)
 	if naHint and naStep == G.idx then
 		win.hint:SetText(naHint)
-	elseif offSince and GetTime() - offSince > 20 then
-		-- a detour: no warning, just the way back into the plan (29.11.2026)
-		win.hint:SetText("|cffd8c9a3" .. (wayBack(s) or ("Danach zurück: " .. stepLine(s))) .. "|r")
+	elseif back then
+		win.hint:SetText("|cffd8c9a3" .. back .. "|r")
 	elseif levelHint() then
 		win.hint:SetText("|cff8e8e93" .. levelHint() .. "|r")
 	elseif hold then
