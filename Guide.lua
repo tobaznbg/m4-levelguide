@@ -529,6 +529,24 @@ end
 -- some yards off the NPC and 22 yd was measured from it); an accept only from close by (not every NPC passed)
 local PULL_YD, PULL_TURNIN_YD, PULL_AHEAD = 22, ARRIVE_YD, 30
 local pulled, noPull = nil, {}
+-- An accept is pulled only once its pre-quests are done (30.11.2026: Sarna Braunhorn, "Das Los der Matriarchinnen"
+-- 97404 showed as "Gleich hier annehmen" while its pre-quest "Den Splitterzahn ziehen" 97264 was still open in the
+-- log - she offers 97404 only after 97264 is turned in). The planner puts them on accept steps: pre = every one must
+-- be completed, preAny = at least one must be. Steps without them (no pre-quest, older plans) pull as before.
+local function preDone(t)
+	if type(t.pre) == "table" then
+		for _, q in ipairs(t.pre) do
+			if not flagged(q) then return false end
+		end
+	end
+	if type(t.preAny) == "table" and #t.preAny > 0 then
+		for _, q in ipairs(t.preAny) do
+			if flagged(q) then return true end
+		end
+		return false
+	end
+	return true
+end
 local function findPull()
 	if not (steps and G and steps[G.idx]) or dRun then return nil end
 	local pos = {}
@@ -547,7 +565,8 @@ local function findPull()
 	for j = G.idx + 1, #steps do
 		local t = steps[j]
 		if t.q and t.npc and not noPull[j] and not stateDone(t) then
-			if t.k == "accept" and j <= G.idx + PULL_AHEAD and not t.useItem and not inLog(t.q) and not flagged(t.q) then
+			if t.k == "accept" and j <= G.idx + PULL_AHEAD and not t.useItem and not inLog(t.q) and not flagged(t.q)
+				and preDone(t) then
 				if near(t) then return j end
 			elseif t.k == "turnin" and inLog(t.q) and objectivesDone(t.q) then
 				if near(t, PULL_TURNIN_YD) then return j end
