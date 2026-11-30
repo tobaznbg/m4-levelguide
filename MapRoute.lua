@@ -191,7 +191,9 @@ end
 -- anyway): the game shows its yellow "?" at the NPC all the same, and every player reads that as "hand it in now".
 -- A clock on that spot says "the plan does this later"; the mouse tells at which step and in about how long.
 -- Handing it in anyway is fine: the guide pulls a finished turn-in forward near the NPC and passes it over later.
--- Turn-ins within the drawn route (AHEAD) are left out - they carry the route's own numbered symbol.
+-- Left out is only the next stop: the current step, or the first place after the walk, with the NPC's other
+-- accepts / turn-ins right there. Everything later gets the clock, also within the drawn route (30.11.2026: "Ein
+-- Cousin in der Ferne" 40 steps ahead had none - the route's own symbol lay hidden under the game's "?").
 local function questReady(q)
 	if not (C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q)) then return false end
 	if C_QuestLog.IsComplete(q) then return true end
@@ -210,7 +212,7 @@ local function clockTooltip(self)
 		if k >= 6 then break end
 	end
 	local npc = self.entries and self.entries[1] and self.entries[1].npc
-	GameTooltip:AddLine(("Der Plan gibt sie ab, wenn du ohnehin wieder %s bist. Jetzt abgeben geht auch – "
+	GameTooltip:AddLine(("Der Plan gibt sie später ab, wenn du ohnehin %s bist. Jetzt abgeben geht auch – "
 		.. "der Guide hakt den Schritt dann ab."):format(npc and ("bei " .. npc) or "hier"), 0.7, 0.7, 0.7, true)
 	GameTooltip:Show()
 end
@@ -236,13 +238,25 @@ local function clock(i)
 end
 
 -- every finished quest in the log whose turn-in comes after the drawn route: one clock per NPC spot
-local function laterTurnins(steps, idx, from)
+local function laterTurnins(steps, idx)
 	local fmt = ns.GuideAPI and ns.GuideAPI.fmtTime
 	local size, off = 15 / scale, 9 / scale
+	-- the next stop: walks up to the first place, then that NPC's accepts / turn-ins in a row
+	local nextStop, k = {}, idx
+	while steps[k] and steps[k].k == "travel" do k = k + 1 end
+	local first = steps[k]
+	if first then
+		nextStop[k] = true
+		local j = k + 1
+		while first.npc and steps[j] and (steps[j].k == "accept" or steps[j].k == "turnin") and steps[j].npc == first.npc do
+			nextStop[j] = true
+			j = j + 1
+		end
+	end
 	local groups, seen, secs = {}, {}, 0
 	for j = idx, #steps do
 		local s = steps[j]
-		if j >= from and s.k == "turnin" and s.q and not seen[s.q] and s.m and s.x then
+		if not nextStop[j] and s.k == "turnin" and s.q and not seen[s.q] and s.m and s.x then
 			seen[s.q] = true
 			if questReady(s.q) then
 				local x, y = canvasXY(s.m, s.x, s.y)
@@ -258,7 +272,7 @@ local function laterTurnins(steps, idx, from)
 				end
 			end
 		elseif s.k == "turnin" and s.q then
-			seen[s.q] = true   -- the route's own symbol shows this one (or an earlier step turns it in)
+			seen[s.q] = true   -- turned in at the next stop (or by an earlier step)
 		end
 		secs = secs + (tonumber(s.s) or 0)
 	end
@@ -362,7 +376,7 @@ local function draw()
 			d.entries = g.entries
 			d:Show()
 		end
-		laterTurnins(steps, idx, last + 1)
+		laterTurnins(steps, idx)
 	end
 	hideFrom(quads, nQuad + 1)
 	hideFrom(dots, nDot + 1)
