@@ -16,6 +16,9 @@ local COLOR = {
 	travel = { 1, 0.78, 0.2 }, objective = { 0.35, 0.75, 1 },
 	accept = { 1, 0.85, 0 }, turnin = { 0.25, 1, 0.4 }, learn = { 1, 1, 1 }, hearth = { 1, 1, 1 },
 }
+-- the walks of later steps: silver, the current one gold (30.11.2026: "das sollten zwei farben sein" - thick and
+-- thin gold alone did not tell them apart)
+local LATER_WAY = { 0.86, 0.88, 0.94 }
 -- the quest area the player left (Guide.lua: "Zurück ins Questgebiet") is drawn red instead of blue
 local AWAY_COLOR = { 1, 0.25, 0.2 }
 local function stepColor(s, i)
@@ -304,6 +307,7 @@ local function draw()
 			local cur = i == idx
 			local a = cur and 1 or math.max(0.35, 0.85 - (i - idx) * 0.02)
 			local c = stepColor(s, i)
+			if s.k == "travel" and not cur and c == COLOR.travel then c = LATER_WAY end
 			-- objective loops are not drawn: for kill and collect quests the game's own quest areas show better
 			-- where to go than one planned loop through them
 			if s.path and c and showLoop(s) then polyline(s.path, cur and half * 1.6 or half, c, a, gap) end
