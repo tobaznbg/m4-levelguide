@@ -597,7 +597,7 @@ local function mobsOfPlan()
 	if plateMobs then return plateMobs end
 	plateMobs = {}
 	-- the guide shown (several guides: each has its own mobs)
-	local plan = (ns.CurrentPlan and ns.CurrentPlan()) or (M4LevelGuideData and M4LevelGuideData.plan)
+	local plan = ns.CurrentPlan and ns.CurrentPlan()   -- the logged-in character's (the data addon holds all)
 	local list, step = plan and plan.mobs2, 4
 	if type(list) ~= "table" then list, step = plan and plan.mobs, 3 end
 	-- every mob that can drop a quest item gets the bag, also an area drop of 44 mob kinds (29.11.2026: wanted so)
@@ -665,7 +665,7 @@ local planDrops, ownDrops, ownSeen
 local function dropChance(npc, q, item)
 	if not planDrops then
 		planDrops = {}
-		local plan = (ns.CurrentPlan and ns.CurrentPlan()) or (M4LevelGuideData and M4LevelGuideData.plan)
+		local plan = ns.CurrentPlan and ns.CurrentPlan()   -- the logged-in character's (the data addon holds all)
 		local list = plan and plan.drops
 		if type(list) == "table" then
 			for i = 1, #list - 3, 4 do planDrops[list[i] .. ":" .. list[i + 1]] = { list[i + 2], list[i + 3] } end

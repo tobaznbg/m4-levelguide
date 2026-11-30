@@ -21,6 +21,9 @@ local KIND = { grind = "Mobs töten", accept = "Annehmen", objective = "Ziele er
 local MOVE = { travel = true, fly = true, hearth = true }
 
 local plan, steps, G
+-- what belongs to the character logged in (G.chars[charKey]): quests seen in its log / dropped, the guide picked by
+-- hand - G itself is shared by the account's characters (30.11.2026: each character has its own plan)
+local CS
 local guides = {}       -- the guides of this character from the data addon (plan, then plan.guides)
 local wp = 1            -- index of the next path waypoint (1-based pair index) of the current step
 local hold = false      -- stepped back by hand: the current step is not skipped automatically
@@ -82,7 +85,7 @@ local function stateDone(s)
 		and (s.k == "accept" or s.k == "objective" or s.k == "turnin") then return true end
 	-- a quest the player dropped (abandoned, or its items destroyed) after having it in the log: its objective and
 	-- turn-in steps can no longer be done - passed over until it is accepted again (watchDropped)
-	if s.q and G and G.dropped and G.dropped[s.q] and (s.k == "objective" or s.k == "turnin") then return true end
+	if s.q and CS and CS.dropped and CS.dropped[s.q] and (s.k == "objective" or s.k == "turnin") then return true end
 	if s.k == "accept" then return s.q and (flagged(s.q) or inLog(s.q))
 	elseif s.k == "objective" then return s.q and (flagged(s.q) or objectivesDone(s.q) or (s.ni ~= nil and itemsInBags(s.ni)))
 	elseif s.k == "turnin" then return s.q and flagged(s.q)
@@ -391,36 +394,36 @@ local function progressOf(q)
 	return sum
 end
 
--- quests of the plan seen in the log (G.held) that left it without being turned in are dropped (G.dropped): the
+-- quests of the plan seen in the log (CS.held) that left it without being turned in are dropped (CS.dropped): the
 -- turn-in clears the log too, so a quest only counts as dropped when it is still not flagged done a few seconds later
 -- (QUEST_TURNED_IN and the completed flag can come after the log update)
 local pendingDrop = {}
 local function watchDropped()
-	if not steps or not G then return end
-	G.held, G.dropped = G.held or {}, G.dropped or {}
+	if not steps or not CS then return end
+	CS.held, CS.dropped = CS.held or {}, CS.dropped or {}
 	-- held before this was kept: the recorder's quest times have an entry for every quest it saw in the log (not
 	-- an accept step behind the current one: a quest only turned in is never in the log)
-	local function held(q) return G.held[q] or (ns.QuestTime and ns.QuestTime(q) ~= nil) end
+	local function held(q) return CS.held[q] or (ns.QuestTime and ns.QuestTime(q) ~= nil) end
 	local seen = {}
 	for _, t in ipairs(steps) do
 		local q = t.q
 		if q and not seen[q] then
 			seen[q] = true
 			if inLog(q) then
-				G.held[q], G.dropped[q] = true, nil
-			elseif held(q) and not G.dropped[q] and not flagged(q) and not pendingDrop[q] then
+				CS.held[q], CS.dropped[q] = true, nil
+			elseif held(q) and not CS.dropped[q] and not flagged(q) and not pendingDrop[q] then
 				pendingDrop[q] = true
 				C_Timer.After(3, function()
 					pendingDrop[q] = nil
-					if held(q) and not inLog(q) and not flagged(q) and not G.dropped[q] then
-						G.dropped[q] = true
+					if held(q) and not inLog(q) and not flagged(q) and not CS.dropped[q] then
+						CS.dropped[q] = true
 						print(("|cffff8800m4-levelguide:|r Quest %s ist nicht mehr im Log (abgebrochen) - ihre Schritte werden übersprungen. Nimmst du sie neu an, kommen sie zurück."):format(t.n or tostring(q)))
 						advance()
 						if refresh then refresh() end
 					end
 				end)
 			elseif flagged(q) then
-				G.held[q] = nil
+				CS.held[q] = nil
 			end
 		end
 	end
@@ -1933,18 +1936,25 @@ end
 -- the guides of this character in the data addon: plan, then plan.guides (each a plan of its own)
 local function collect(data)
 	local out = {}
-	local p = data and data.plan
-	if type(p) ~= "table" then return out end
+	if type(data) ~= "table" then return out end
 	local me = UnitName("player")
 	local function add(g)
 		if type(g) ~= "table" or type(g.steps) ~= "table" or #g.steps == 0 or not g.id then return end
-		-- the data addon holds the plans of one character: another one logged in gets no guide
+		-- the data addon holds the plans of every character played lately: only the logged-in one's count
 		local pc = type(g.char) == "string" and g.char:match("([^-]+)$")
 		if pc and me and pc ~= me then return end
 		out[#out + 1] = g
 	end
-	add(p)
-	if type(p.guides) == "table" then for _, g in ipairs(p.guides) do add(g) end end
+	local function addPlan(p)
+		if type(p) ~= "table" then return end
+		add(p)
+		if type(p.guides) == "table" then for _, g in ipairs(p.guides) do add(g) end end
+	end
+	-- plan: the character the app saw last; plans: the others (companion from 30.11.2026)
+	addPlan(data.plan)
+	if type(data.plans) == "table" then
+		for _, p in pairs(data.plans) do addPlan(p) end
+	end
 	return out
 end
 
@@ -1971,13 +1981,13 @@ selectGuide = function(g, byHand)
 	end
 	if n > PROG_KEEP and oldest then G.prog[oldest] = nil end
 	if byHand then
-		G.sel, G.selNewest = g.id, nil
+		CS.sel, CS.selNewest = g.id, nil
 		for _, o in ipairs(guides or {}) do
-			if not G.selNewest or tostring(o.createdAt or o.id) > tostring(G.selNewestAt or "") then
-				G.selNewest, G.selNewestAt = o.id, tostring(o.createdAt or o.id)
+			if not CS.selNewest or tostring(o.createdAt or o.id) > tostring(CS.selNewestAt or "") then
+				CS.selNewest, CS.selNewestAt = o.id, tostring(o.createdAt or o.id)
 			end
 		end
-		G.selNewestAt = nil
+		CS.selNewestAt = nil
 	end
 	plan, steps = g, g.steps
 	G.idx = math.max(1, math.min(tonumber(G.idx) or 1, #steps + 1))
@@ -2053,6 +2063,18 @@ local function load()
 	M4LevelGuideDB = M4LevelGuideDB or {}
 	M4LevelGuideDB.guide = M4LevelGuideDB.guide or {}
 	G = M4LevelGuideDB.guide
+	local key = (M4LG_CharKey and M4LG_CharKey()) or UnitName("player") or "?"
+	G.chars = G.chars or {}
+	if not G.chars[key] then
+		G.chars[key] = {}
+		-- kept for the whole account before: they belong to the character of the plan shown then
+		if G.planId and tostring(G.planId):sub(-#key - 1) == "-" .. key then
+			G.chars[key].held, G.chars[key].dropped = G.held, G.dropped
+			G.chars[key].sel, G.chars[key].selNewest, G.chars[key].selNewestAt = G.sel, G.selNewest, G.selNewestAt
+			G.held, G.dropped, G.sel, G.selNewest, G.selNewestAt = nil, nil, nil, nil, nil
+		end
+	end
+	CS = G.chars[key]
 	guides = collect(M4LevelGuideData)
 	-- of each kind only the newest: every plan made on the website stays active there, so four "Stufe 54 - 60" piled
 	-- up in the list and the window kept the oldest (28.11.2026); dungeon / goal guides keep their own newest
@@ -2081,10 +2103,10 @@ local function load()
 		if not newest or tostring(g.createdAt or g.id) > tostring(newest.createdAt or newest.id) then newest = g end
 	end
 	local pick
-	if G.sel and newest and G.selNewest == newest.id then
-		for _, g in ipairs(guides) do if g.id == G.sel then pick = g end end
+	if CS.sel and newest and CS.selNewest == newest.id then
+		for _, g in ipairs(guides) do if g.id == CS.sel then pick = g end end
 	end
-	if not pick then G.sel, G.selNewest = nil, nil end
+	if not pick then CS.sel, CS.selNewest = nil, nil end
 	pick = pick or newest
 	if pick then
 		if G.shown == nil then G.shown = true end

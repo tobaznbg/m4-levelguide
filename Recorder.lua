@@ -102,7 +102,10 @@ local function init()
 	local data = M4LevelGuideData
 	local ack = data and tonumber(data.ack)
 	local planChar = data and data.plan and data.plan.char
-	if ack and (not planChar or nameOf(planChar) == nameOf(key)) then
+	if not (ack and (not planChar or nameOf(planChar) == nameOf(key))) then ack = nil end
+	-- every character's ack (companion from 30.11.2026): this character's own
+	if data and type(data.acks) == "table" then ack = tonumber(data.acks[key]) or ack end
+	if ack then
 		local keep = {}
 		for _, ev in ipairs(rec.events) do if (ev.s or 0) > ack then keep[#keep + 1] = ev end end
 		rec.events = keep

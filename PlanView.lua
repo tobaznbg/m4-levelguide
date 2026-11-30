@@ -232,7 +232,9 @@ local function statsText()
 	local rec = recDB()
 	if not rec or type(rec.events) ~= "table" then return "Noch keine Rekorder-Daten." end
 	local evs = rec.events
-	local ack = M4LevelGuideData and tonumber(M4LevelGuideData.ack)
+	local data = M4LevelGuideData
+	local ack = data and tonumber(data.ack)
+	if data and type(data.acks) == "table" and M4LG_CharKey then ack = tonumber(data.acks[M4LG_CharKey()]) or ack end
 	local counts, open_, recent = {}, 0, 0
 	local now = GetServerTime()
 	for _, ev in ipairs(evs) do
