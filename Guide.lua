@@ -419,9 +419,22 @@ end
 local function samePlace(a, b)
 	return a.m and a.m == b.m and a.x and b.x and math.abs(a.x - b.x) < 0.003 and math.abs(a.y - b.y) < 0.003
 end
+-- the NPC talked to by id (from his GUID); nil where the client hides it
+local function talkId()
+	local g = UnitGUID("npc")
+	if not g or (issecretvalue and issecretvalue(g)) then return nil end
+	return tonumber(g:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)"))
+end
+-- is the NPC talked to the step's? By id where the plan has one (30.11.2026: Faranell, 23 m beside Fuely, counted as
+-- Fuely by place and reported "Fuely does not offer ..."), else by name or place
+local function isStepNpc(s)
+	local id, nid = talkId(), tonumber(s.nid)
+	if id and nid then return id == nid end
+	return sameName(UnitName("npc"), s.npc) or atStep(s)
+end
 local function onNpc(ev)
 	local s = steps and steps[G.idx]
-	if not (s and s.k == "accept" and (sameName(UnitName("npc"), s.npc) or atStep(s))) then return end
+	if not (s and s.k == "accept" and isStepNpc(s)) then return end
 	local ids, titles = offeredHere(ev)
 	if not ids then return end
 	local j, passed = G.idx, {}
