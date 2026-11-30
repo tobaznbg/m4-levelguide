@@ -522,12 +522,15 @@ end
 -- whose NPC stands within PULL_YD is shown as the current step while the player is there - also when the plan has
 -- it later. Done by the game's own events; reached in the plan later it is passed over (stateDone). Accepts only
 -- from the next PULL_AHEAD steps (the quest log), turn-ins from the whole plan once their objectives are done.
-local PULL_YD, PULL_AHEAD = 22, 30
+-- a turn-in pulls from as far as a walk counts as arrived (ARRIVE_YD): a finished quest is always handed in once
+-- there (30.11.2026: "Sind wir endlich da, Yeti?" switched only a few yards before Umi - the plan's NPC point is
+-- some yards off the NPC and 22 yd was measured from it); an accept only from close by (not every NPC passed)
+local PULL_YD, PULL_TURNIN_YD, PULL_AHEAD = 22, ARRIVE_YD, 30
 local pulled, noPull = nil, {}
 local function findPull()
 	if not (steps and G and steps[G.idx]) or dRun then return nil end
 	local pos = {}
-	local function near(t)
+	local function near(t, r)
 		if not (t.m and t.x) then return false end
 		local p = pos[t.m]
 		if p == nil then
@@ -537,7 +540,7 @@ local function findPull()
 		end
 		if not p then return false end
 		local d = vec(t.m, p[1], p[2], t.x, t.y)
-		return d ~= nil and d <= PULL_YD
+		return d ~= nil and d <= (r or PULL_YD)
 	end
 	for j = G.idx + 1, #steps do
 		local t = steps[j]
@@ -545,7 +548,7 @@ local function findPull()
 			if t.k == "accept" and j <= G.idx + PULL_AHEAD and not t.useItem and not inLog(t.q) and not flagged(t.q) then
 				if near(t) then return j end
 			elseif t.k == "turnin" and inLog(t.q) and objectivesDone(t.q) then
-				if near(t) then return j end
+				if near(t, PULL_TURNIN_YD) then return j end
 			end
 		end
 	end
