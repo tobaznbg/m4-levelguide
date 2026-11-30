@@ -151,6 +151,39 @@ local function vec(m, px, py, x, y)
 	return math.sqrt(dx * dx + dy * dy), math.atan2(-dx, -dy)
 end
 
+-- a walk in a cave of a quest (Immersion, Settings.lua "caveNoRoute", default on): finding the way in a quest's
+-- cave is part of it, so no line, arrow or distance there. "in": the walk leads to a quest place in this cave;
+-- "out": the player comes from one (the last quest step was here) - the window says "Höhle verlassen".
+-- nil: not in a cave, the setting off, or only passing through a cave - guided as anywhere else.
+local CAVE_QUEST_YD = 300   -- a quest place this near the player counts as in the same cave
+local function caveMode()
+	if not (steps and G and ns.InCave and ns.InCave()) then return end
+	if ns.Setting and not ns.Setting("caveNoRoute") then return end
+	local s = steps[G.idx]
+	if not s or s.k ~= "travel" then return end
+	local function near(t)
+		if not (t and t.m and t.x) then return false end
+		local px, py = playerOn(t.m)
+		local d = px and vec(t.m, px, py, t.x, t.y)
+		return d ~= nil and d <= CAVE_QUEST_YD
+	end
+	for j = G.idx + 1, math.min(#steps, G.idx + 4) do
+		local t = steps[j]
+		if not MOVE[t.k] then
+			if near(t) then return "in" end
+			break
+		end
+	end
+	for j = G.idx - 1, math.max(1, G.idx - 6), -1 do
+		local t = steps[j]
+		if not MOVE[t.k] then
+			if near(t) then return "out" end
+			break
+		end
+	end
+end
+ns.CaveMode = caveMode
+
 local function pathLen(s) return s.path and math.floor((#s.path - 1) / 2) or 0 end
 local function pathPoint(s, i) return s.path[2 * i], s.path[2 * i + 1] end
 
@@ -1168,7 +1201,7 @@ local function build()
 		local px, py
 		if m and x then px, py = playerOn(m) end
 		if not px then win.arrow:Hide(); win.dist:SetText(""); return end
-		if s.k == "travel" and ns.InCave and ns.InCave() then win.arrow:Hide(); win.dist:SetText(""); return end
+		if caveMode() then win.arrow:Hide(); win.dist:SetText(""); return end
 		-- a later waypoint already reached (a corner cut, a point passed wider than WAYPOINT_YD): the ones before it
 		-- count as done - the farthest one ahead within WAYPOINT_YD wins, the arrow never points back
 		local n = pathLen(s)
@@ -1698,9 +1731,9 @@ fill = function()
 		if n_ and n_.k == "accept" then head = "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:-1|t Laufen zur Annahme"
 		elseif n_ and n_.k == "turnin" then head = "|TInterface\\GossipFrame\\ActiveQuestIcon:13:13:0:-1|t Laufen zur Abgabe" end
 	end
-	-- in a cave the route is the one outside: only "Höhle verlassen" with its own symbol - no quest, NPC or
-	-- portrait (that mixed the next NPC into it); no arrow and distance either (tick). Core.lua: ns.InCave
-	local cave = s.k == "travel" and ns.InCave and ns.InCave()
+	-- leaving a quest's cave (caveMode "out"): only "Höhle verlassen" with its own symbol - no quest, NPC or
+	-- portrait (that mixed the next NPC into it); no arrow and distance either (tick)
+	local cave = caveMode() == "out"
 	win.head:SetText(head)
 	win.name:SetText(s.k == "fly" and (qicon .. (s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (qicon .. name))
 	-- the quest's own time (Recorder.lua: online while open, accept -> objectives done) where no NPC is shown

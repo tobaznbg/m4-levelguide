@@ -91,9 +91,8 @@ M4LG_DumpMaps = function()
 	if not ok then print("|cffe6b85cm4-levelguide|r dump failed: " .. tostring(err)) end
 end
 
--- in a cave (30.11.2026): indoors, but not in a rest area (a city, an inn) or an instance. A walk's route is the
--- one outside - drawn on a cave's minimap it runs through the rock: the guide says "Höhle verlassen" instead,
--- without line, arrow and distance, until the player is outside.
+-- in a cave (30.11.2026): indoors, but not in a rest area (a city, an inn) or an instance (Guide.lua caveMode:
+-- no way guidance in a quest's cave)
 function ns.InCave()
 	return IsIndoors() and not IsResting() and not IsInInstance()
 end

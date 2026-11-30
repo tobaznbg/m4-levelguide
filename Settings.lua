@@ -9,6 +9,8 @@ local SECTIONS = {
 	{ title = "Immersions-Einstellungen", options = {
 		{ key = "plateChance", default = false, label = "Dropchance an den Namensplaketten anzeigen",
 		  tip = "Zeigt neben dem Beutel-Symbol über einem Mob, wie oft er das Quest-Item fallen lässt (in Prozent)." },
+		{ key = "caveNoRoute", default = true, label = "In Quest-Höhlen keine Wegführung",
+		  tip = "Liegt eine Quest in der Höhle oder kommst du gerade von einer, zeigt der Guide dort weder Linie noch Pfeil noch Entfernung - den Weg findest du selbst. Höhlen, durch die du nur durchläufst, werden normal geführt." },
 	} },
 }
 local DEFAULT = {}

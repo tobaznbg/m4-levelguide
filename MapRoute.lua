@@ -390,8 +390,8 @@ local function placeMinimap()
 	local rotate = GetCVar("rotateMinimap") == "1"
 	local facing = rotate and (GetPlayerFacing() or 0) or 0
 	local zoom, indoor = Minimap:GetZoom() or 0, IsIndoors()
-	-- a walk while in a cave: no line and no symbol (ns.InCave, Core.lua)
-	local cave = miniColor == COLOR.travel and ns.InCave and ns.InCave() or false
+	-- a walk in a quest's cave: no line and no symbol (Guide.lua caveMode, Immersion setting)
+	local cave = miniColor == COLOR.travel and ns.CaveMode and ns.CaveMode() ~= nil or false
 	local sp = ns.spots
 	local spOn = sp and sp.idx == miniSpotFor and #miniSpots > 0
 	local nVisited = 0
