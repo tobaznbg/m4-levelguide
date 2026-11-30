@@ -28,6 +28,12 @@ local UR, LR = UPPER_RIGHT_VERTEX or 3, LOWER_RIGHT_VERTEX or 4
 local overlay, W, H, scale, shownMap
 local quads, dots, labels = {}, {}, {}
 local nQuad, nDot = 0, 0
+-- later turn-ins: a clock on the game's "?" (see laterTurnins); its own layer above Questie's icons
+local CLOCK_LEVEL = 3000
+local CLOCK_ICON = "Interface\\AddOns\\m4-levelguide\\media\\icons\\clock"
+local CLOCK_COLOR = { 0.62, 0.75, 0.88 }
+local clockLayer
+local clocks, nClock = {}, 0
 
 -- map to map ---------------------------------------------------------------------------------------------------
 -- Maps are axis aligned: a step's map position goes onto the shown map by x' = ax*x + bx, y' = ay*y + by, found
@@ -179,8 +185,97 @@ local function hideFrom(list, n)
 	for i = n, #list do list[i]:Hide() end
 end
 
+-- later turn-ins ---------------------------------------------------------------------------------------------
+-- A finished quest whose turn-in the plan does later (30.11.2026: walked past Donova Snowden with "Geheimnisvoller
+-- Glibber" done, the plan turns it in some 240 steps later, when the player is back there for "Sonderbare Quellen"
+-- anyway): the game shows its yellow "?" at the NPC all the same, and every player reads that as "hand it in now".
+-- A clock on that spot says "the plan does this later"; the mouse tells at which step and in about how long.
+-- Handing it in anyway is fine: the guide pulls a finished turn-in forward near the NPC and passes it over later.
+-- Turn-ins within the drawn route (AHEAD) are left out - they carry the route's own numbered symbol.
+local function questReady(q)
+	if not (C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q)) then return false end
+	if C_QuestLog.IsComplete(q) then return true end
+	local objs = C_QuestLog.GetQuestObjectives(q)
+	if not objs or #objs == 0 then return false end
+	for _, o in ipairs(objs) do if not o.finished then return false end end
+	return true
+end
+
+local function clockTooltip(self)
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:AddLine("Später abgeben", CLOCK_COLOR[1], CLOCK_COLOR[2], CLOCK_COLOR[3])
+	for k, e in ipairs(self.entries or {}) do
+		GameTooltip:AddLine(("%s – Schritt %d%s"):format(e.title, e.i, e.inText and (", in ca. " .. e.inText) or ""),
+			1, 1, 1, true)
+		if k >= 6 then break end
+	end
+	local npc = self.entries and self.entries[1] and self.entries[1].npc
+	GameTooltip:AddLine(("Der Plan gibt sie ab, wenn du ohnehin wieder %s bist. Jetzt abgeben geht auch – "
+		.. "der Guide hakt den Schritt dann ab."):format(npc and ("bei " .. npc) or "hier"), 0.7, 0.7, 0.7, true)
+	GameTooltip:Show()
+end
+
+local function clock(i)
+	local c = clocks[i]
+	if not c then
+		c = CreateFrame("Frame", nil, clockLayer)
+		c.icon = c:CreateTexture(nil, "ARTWORK")
+		c.icon:SetAllPoints()
+		c.icon:SetTexture(CLOCK_ICON)
+		if c.SetMouseMotionEnabled then
+			c:SetMouseMotionEnabled(true)
+			if c.SetMouseClickEnabled then c:SetMouseClickEnabled(false) end
+		else
+			c:EnableMouse(true)
+		end
+		c:SetScript("OnEnter", clockTooltip)
+		c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		clocks[i] = c
+	end
+	return c
+end
+
+-- every finished quest in the log whose turn-in comes after the drawn route: one clock per NPC spot
+local function laterTurnins(steps, idx, from)
+	local fmt = ns.GuideAPI and ns.GuideAPI.fmtTime
+	local size, off = 15 / scale, 9 / scale
+	local groups, seen, secs = {}, {}, 0
+	for j = idx, #steps do
+		local s = steps[j]
+		if j >= from and s.k == "turnin" and s.q and not seen[s.q] and s.m and s.x then
+			seen[s.q] = true
+			if questReady(s.q) then
+				local x, y = canvasXY(s.m, s.x, s.y)
+				if x then
+					local g
+					for _, o in ipairs(groups) do
+						if (o.x - x) ^ 2 + (o.y - y) ^ 2 < (size * 1.2) ^ 2 then g = o break end
+					end
+					if not g then g = { x = x, y = y, entries = {} }; groups[#groups + 1] = g end
+					local title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(s.q) or s.n or "?"
+					g.entries[#g.entries + 1] = { i = j, title = title, npc = s.npc,
+						inText = (fmt and secs > 0) and fmt(secs) or nil }
+				end
+			end
+		elseif s.k == "turnin" and s.q then
+			seen[s.q] = true   -- the route's own symbol shows this one (or an earlier step turns it in)
+		end
+		secs = secs + (tonumber(s.s) or 0)
+	end
+	for _, g in ipairs(groups) do
+		nClock = nClock + 1
+		local c = clock(nClock)
+		c:SetSize(size, size)
+		c:ClearAllPoints()
+		-- on the upper right of the game's "?" (it sits on the NPC), so both stay visible
+		c:SetPoint("CENTER", clockLayer, "TOPLEFT", g.x + off, -(g.y - off))
+		c.entries = g.entries
+		c:Show()
+	end
+end
+
 local function draw()
-	nQuad, nDot = 0, 0
+	nQuad, nDot, nClock = 0, 0, 0
 	local steps, idx
 	if ns.GuideState then steps, idx = ns.GuideState() end
 	local on = not (M4LevelGuideDB and M4LevelGuideDB.noMapRoute)
@@ -237,13 +332,15 @@ local function draw()
 			d.entries = g.entries
 			d:Show()
 		end
+		laterTurnins(steps, idx, last + 1)
 	end
 	hideFrom(quads, nQuad + 1)
 	hideFrom(dots, nDot + 1)
+	hideFrom(clocks, nClock + 1)
 	local first = steps and idx and steps[idx]
-	ns.mapRouteInfo = ("Karte %s, Schritt %s/%s (Karte des Schritts %s), %d Linienstücke, %d Punkte")
+	ns.mapRouteInfo = ("Karte %s, Schritt %s/%s (Karte des Schritts %s), %d Linienstücke, %d Punkte, %d Uhren")
 		:format(tostring(shownMap), tostring(idx), tostring(steps and #steps),
-		tostring(first and (first.m or (first.path and first.path[1]))), nQuad, nDot)
+		tostring(first and (first.m or (first.path and first.path[1]))), nQuad, nDot, nClock)
 end
 
 -- minimap ------------------------------------------------------------------------------------------------------
@@ -536,6 +633,9 @@ local function setup()
 	overlay = CreateFrame("Frame", nil, canvas)
 	overlay:SetAllPoints(canvas)
 	overlay:SetFrameLevel(FRAME_LEVEL)
+	clockLayer = CreateFrame("Frame", nil, canvas)
+	clockLayer:SetAllPoints(canvas)
+	clockLayer:SetFrameLevel(CLOCK_LEVEL)
 	local acc = 0
 	overlay:SetScript("OnUpdate", function(_, el)
 		acc = acc + el
@@ -546,6 +646,11 @@ local function setup()
 	overlay:SetScript("OnShow", function() lastKey = nil end)
 	return true
 end
+
+-- the clocks follow the quest log: a quest finished or handed in draws the map anew (only while it is shown)
+local questFrame = CreateFrame("Frame")
+questFrame:RegisterEvent("QUEST_LOG_UPDATE")
+questFrame:SetScript("OnEvent", function() lastKey = nil end)
 
 -- the minimap pins follow the player every MINI_EVERY seconds (only while the minimap shows any)
 local function safeMini()

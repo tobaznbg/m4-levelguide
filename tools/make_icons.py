@@ -13,6 +13,7 @@ DEFS = """<defs>
 <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9fe8ff"/><stop offset="1" stop-color="#1066c8"/></linearGradient>
 <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a5c"/><stop offset="1" stop-color="#a00f0f"/></linearGradient>
 <linearGradient id="gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8dff7a"/><stop offset="1" stop-color="#1c8a1c"/></linearGradient>
+<linearGradient id="c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d7e4f2"/><stop offset="0.5" stop-color="#8fa9c4"/><stop offset="1" stop-color="#4a6683"/></linearGradient>
 </defs>"""
 
 SWORD = """<path d="M28.5 8 L32 2 L35.5 8 L35.5 36 L28.5 36 Z" fill="url(#s)" stroke-width="3"/>
@@ -68,6 +69,14 @@ ICONS = {
 <path d="M22 22 L42 42 M42 22 L22 42" stroke="#fff1e8" stroke-width="5"/>
 <path d="M16 24 Q20 14 30 11" stroke="#ffb3a0" stroke-width="2.4" fill="none"/>""",
     "grind": f'<g transform="rotate(40 32 32)">{SWORD}</g><g transform="rotate(-40 32 32)">{SWORD}</g>',
+    # a finished quest the plan turns in later (map badge on the game's "?", 30.11.2026: "eine Uhr ist perfekt"):
+    # grey-blue, not green (green is the next NPC) nor yellow (the game's "turn in now")
+    "clock": """<circle cx="32" cy="32" r="27" fill="url(#c)" stroke-width="3.5"/>
+<circle cx="32" cy="32" r="20" fill="#f2f6fa" stroke-width="3"/><path d="M32 15 L32 19" stroke="#33465a" stroke-width="2.6" transform="rotate(0 32 32)"/><path d="M32 16.5 L32 19" stroke="#33465a" stroke-width="1.6" transform="rotate(30 32 32)"/><path d="M32 16.5 L32 19" stroke="#33465a" stroke-width="1.6" transform="rotate(60 32 32)"/><path d="M32 15 L32 19" stroke="#33465a" stroke-width="2.6" transform="rotate(90 32 32)"/><path d="M32 16.5 L32 19" stroke="#33465a" stroke-width="1.6" transform="rotate(120 32 32)"/><path d="M32 16.5 L32 19" stroke="#33465a" stroke-width="1.6" transform="rotate(150 32 32)"/><path d="M32 15 L32 19" stroke="#33465a" stroke-width="2.6" transform="rotate(180 32 32)"/><path d="M32 16.5 L32 19" stroke="#33465a" stroke-width="1.6" transform="rotate(210 32 32)"/><path d="M32 16.5 L32 19" stroke="#33465a" stroke-width="1.6" transform="rotate(240 32 32)"/><path d="M32 15 L32 19" stroke="#33465a" stroke-width="2.6" transform="rotate(270 32 32)"/><path d="M32 16.5 L32 19" stroke="#33465a" stroke-width="1.6" transform="rotate(300 32 32)"/><path d="M32 16.5 L32 19" stroke="#33465a" stroke-width="1.6" transform="rotate(330 32 32)"/>
+<path d="M32 32 L32 20.5" stroke="#1d2a38" stroke-width="3.2"/>
+<path d="M32 32 L41 37" stroke="#1d2a38" stroke-width="3.2"/>
+<circle cx="32" cy="32" r="2.6" fill="#1d2a38" stroke="none"/>
+<path d="M12 25 Q16 13 28 9" stroke="#f4f8fc" stroke-width="2.4" fill="none" opacity="0.8"/>""",
     # leave the cave: a stone arch with a dark opening, a gold arrow coming out of it
     "cave": """<path d="M4 60 L4 34 Q4 6 32 6 Q60 6 60 34 L60 60 Z" fill="url(#st)" stroke-width="3.5"/>
 <path d="M10 30 Q14 14 30 11" stroke="#e4e6ea" stroke-width="2.4" fill="none" opacity="0.8"/>

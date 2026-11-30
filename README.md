@@ -21,6 +21,8 @@ addon. Do not download the source code.
 
 - The NPC of the next accept / turn-in step gets a quest symbol over his nameplate (`/m4lg plaketten` switches
   friendly NPC nameplates on); in his dialog the step's quests are highlighted green
+- World map: a clock on the game's "?" of a finished quest the plan turns in later (the mouse shows the step and
+  about when); handing it in anyway is fine, the guide ticks the step off
 - The whole plan in the game: the minimap button (left click; right click: the step window on / off) or `/m4lg plan`
 - "Bewerten" in the step window: rate the step's quest (fine / hard / group needed / bugged) - the planner learns
   from it; group needed / bugged quests are passed over at once
