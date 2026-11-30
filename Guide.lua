@@ -582,6 +582,8 @@ local function findAway()
 	return d > AWAY_YD and G.idx - 1 or nil
 end
 local function shownIdx() return pulled or away or (G and G.idx) end
+-- for the maps (MapRoute.lua): the objective step whose area the player left (drawn red), nil when not away
+ns.GuideAway = function() return away and not pulled and G and G.idx or nil end
 local function updatePull()
 	local j, a_ = findPull(), findAway()
 	if j ~= pulled or a_ ~= away then

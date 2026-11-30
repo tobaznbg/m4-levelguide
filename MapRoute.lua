@@ -16,6 +16,12 @@ local COLOR = {
 	travel = { 1, 0.78, 0.2 }, objective = { 0.35, 0.75, 1 },
 	accept = { 1, 0.85, 0 }, turnin = { 0.25, 1, 0.4 }, learn = { 1, 1, 1 }, hearth = { 1, 1, 1 },
 }
+-- the quest area the player left (Guide.lua: "Zurück ins Questgebiet") is drawn red instead of blue
+local AWAY_COLOR = { 1, 0.25, 0.2 }
+local function stepColor(s, i)
+	if ns.GuideAway and i and ns.GuideAway() == i then return AWAY_COLOR end
+	return COLOR[s.k]
+end
 local UL, LL = UPPER_LEFT_VERTEX or 1, LOWER_LEFT_VERTEX or 2
 local UR, LR = UPPER_RIGHT_VERTEX or 3, LOWER_RIGHT_VERTEX or 4
 
@@ -188,7 +194,7 @@ local function draw()
 			local s = steps[i]
 			local cur = i == idx
 			local a = cur and 1 or math.max(0.35, 0.85 - (i - idx) * 0.02)
-			local c = COLOR[s.k]
+			local c = stepColor(s, i)
 			-- objective loops are not drawn: for kill and collect quests the game's own quest areas show better
 			-- where to go than one planned loop through them
 			if s.path and c and showLoop(s) then polyline(s.path, cur and half * 1.6 or half, c, a, gap) end
@@ -376,7 +382,9 @@ local function buildMinimap()
 	end
 	if d.m and d.x then
 		local cont, wx, wy = worldOf(d.m, d.x, d.y)
-		if cont then miniDest = { cont, wx, wy, d.k } end
+		local di
+		for j = idx, math.min(#steps, idx + 8) do if steps[j] == d then di = j break end end
+		if cont then miniDest = { cont, wx, wy, d.k, stepColor(d, di) == AWAY_COLOR } end
 	end
 end
 
@@ -478,8 +486,10 @@ local function placeMinimap()
 			if d > limit and d > 0 then x, y = x / d * limit, y / d * limit end
 			local icon = ICON[miniDest[4]]
 			miniIcon:SetTexture(icon or CIRCLE)
+			if miniDest[5] then icon = nil end   -- the quest area left: a red dot
+			miniIcon:SetTexture(icon or CIRCLE)
 			if icon then miniIcon:SetVertexColor(1, 1, 1, 1) else
-				local c = COLOR[miniDest[4]] or COLOR.objective
+				local c = miniDest[5] and AWAY_COLOR or COLOR[miniDest[4]] or COLOR.objective
 				miniIcon:SetVertexColor(c[1], c[2], c[3], 1)
 			end
 			miniIcon:ClearAllPoints()
