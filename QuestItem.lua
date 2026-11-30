@@ -170,7 +170,9 @@ local function update()
 		btn.itemId, shownId = id, id
 		btn.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
 	end
-	local n = GetItemCount(id) or 0
+	-- (C_Item.GetItemCount: the old global is gone in this client - 30.11.2026 the error here kept the button away)
+	local count = (C_Item and C_Item.GetItemCount) or rawget(_G, "GetItemCount")
+	local n = count and count(id) or 0
 	btn.count:SetText(n > 1 and n or "")
 	btn:Show()
 end

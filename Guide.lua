@@ -48,10 +48,13 @@ end
 -- a collecting step (plan: ni = { itemID, count, ... }) is done once those items are in the bags: they are what the
 -- step gathers, not the quest's own objectives (source items turned into the objective elsewhere, e.g. slime samples
 -- tested in Undercity, or the items of a quest that is only turned in)
+-- (C_Item.GetItemCount: the old global GetItemCount is gone in this client, 30.11.2026 - without it no collecting
+-- step was ever done)
 local function itemsInBags(ni)
-	if not ni or #ni < 2 or not GetItemCount then return false end
+	local count = (C_Item and C_Item.GetItemCount) or rawget(_G, "GetItemCount")
+	if not ni or #ni < 2 or not count then return false end
 	for i = 1, #ni - 1, 2 do
-		if (GetItemCount(ni[i]) or 0) < (ni[i + 1] or 1) then return false end
+		if (count(ni[i]) or 0) < (ni[i + 1] or 1) then return false end
 	end
 	return true
 end
@@ -606,6 +609,53 @@ local function areaDist(t)
 		best = vec(t.m, px, py, t.x, t.y)
 	end
 	return best
+end
+-- "Hier auch" (30.11.2026: objectives overlap - the dirt of "Etwas Dreck in die Wunde" could be gathered alongside
+-- "Von Blättern zu Verbänden", the guide did not say): other open quests whose objectives can be done here, one dim
+-- line each under the step's objectives, at most ALSO_MAX. From the plan's also = { q, ... } on the objective step
+-- (the planner knows the areas), else live: an open quest whose objective step in the plan has its spawn points /
+-- walk within ALSO_YD of the player. The step stays the same - only said.
+local ALSO_YD, ALSO_MAX = 165, 2
+local objSteps, objStepsFor   -- q -> the plan's objective steps of quest q (rebuilt with a new plan)
+local function alsoLines(s)
+	local out = {}
+	if not (s and steps and s.k == "objective") or dRun then return out end
+	if objStepsFor ~= steps then
+		objStepsFor, objSteps = steps, {}
+		for _, t in ipairs(steps) do
+			if t.k == "objective" and t.q then
+				objSteps[t.q] = objSteps[t.q] or {}
+				table.insert(objSteps[t.q], t)
+			end
+		end
+	end
+	local seen = { [s.q or 0] = true }
+	local function add(q)
+		if #out >= ALSO_MAX or seen[q] or not inLog(q) or C_QuestLog.IsComplete(q) then return end
+		seen[q] = true
+		for _, o in ipairs(C_QuestLog.GetQuestObjectives(q) or {}) do
+			if not o.finished and o.text then
+				local title = C_QuestLog.GetTitleForQuestID(q)
+				out[#out + 1] = ("|cff9a9a9aHier auch: %s%s|r"):format(o.text, title and ("  (" .. title .. ")") or "")
+				return
+			end
+		end
+	end
+	if type(s.also) == "table" then for _, q in ipairs(s.also) do add(q) end end
+	if #out < ALSO_MAX then
+		for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+			local info = C_QuestLog.GetInfo(i)
+			local q = info and not info.isHeader and info.questID
+			if q and not seen[q] and objSteps[q] then
+				for _, t in ipairs(objSteps[q]) do
+					local d = areaDist(t)
+					if d and d <= ALSO_YD then add(q); break end
+				end
+			end
+			if #out >= ALSO_MAX then break end
+		end
+	end
+	return out
 end
 local function findAway()
 	if not (steps and G) or dRun then return nil end
@@ -1950,7 +2000,9 @@ fill = function()
 	showPortrait(who and whoId)
 	win.npc:SetText(qline)
 	win.stamp:SetText(("Schritt %d / %d · Plan vom %s%s"):format(G.idx, #steps, planStamp(), plan.name and (" · " .. tostring(plan.name)) or ""))
-	win.objs:SetText(table.concat(objectiveLines(s), "\n"))
+	local objLines = objectiveLines(s)
+	for _, l in ipairs(alsoLines(s)) do objLines[#objLines + 1] = l end
+	win.objs:SetText(table.concat(objLines, "\n"))
 	-- no next step any more (29.11.2026: "the next step confuses completely") - only the current one is shown
 	win.next:SetText("")
 	local ql = not cave and questLeft()

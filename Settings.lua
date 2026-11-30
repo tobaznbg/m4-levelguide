@@ -12,6 +12,10 @@ local SECTIONS = {
 		{ key = "caveNoRoute", default = true, label = "In Quest-Höhlen keine Wegführung",
 		  tip = "Liegt eine Quest in der Höhle oder kommst du gerade von einer, zeigt der Guide dort weder Linie noch Pfeil noch Entfernung - den Weg findest du selbst. Höhlen, durch die du nur durchläufst, werden normal geführt." },
 	} },
+	{ title = "Questliste", options = {
+		{ key = "questList", default = true, label = "Eigene Questliste statt Blizzards Zielverfolgung",
+		  tip = "Zeigt die Quests nach dem Plan geordnet (Jetzt, Abgabe bereit, Offen, Nicht im Plan, Gruppe & Dungeon) im Stil des Guide-Fensters und blendet Blizzards Zielverfolgung aus. Aus: Blizzards Liste kommt zurück." },
+	} },
 }
 local DEFAULT = {}
 for _, sec in ipairs(SECTIONS) do for _, o in ipairs(sec.options) do DEFAULT[o.key] = o.default end end
