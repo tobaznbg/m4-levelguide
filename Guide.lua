@@ -1353,6 +1353,31 @@ local function dropNpc(s)
 	end
 	return id
 end
+-- the mob of the first open kill objective (30.11.2026: "Offene Rechnungen": first Radley, then Durgen): the plan's
+-- mobs2 kill mobs (kind 1) of the quest, matched by name against the open objectives' texts; one kill mob alone
+-- counts while the quest is open. Returns id, name (the name nil until the client knows it).
+local function killNpc(s)
+	if not (s and s.k == "objective" and s.q) or not inLog(s.q) then return nil end
+	local m2 = plan and plan.mobs2
+	if type(m2) ~= "table" then return nil end
+	local ids = {}
+	for i = 1, #m2 - 3, 4 do
+		if m2[i + 1] == s.q and m2[i + 2] == 1 then ids[#ids + 1] = m2[i] end
+	end
+	if #ids == 0 then return nil end
+	local open = false
+	for _, o in ipairs(C_QuestLog.GetQuestObjectives(s.q) or {}) do
+		if not o.finished and o.type == "monster" then
+			open = true
+			local text = type(o.text) == "string" and o.text:lower() or ""
+			for _, id in ipairs(ids) do
+				local nm = ns.NpcName and ns.NpcName(id)
+				if nm and text:find(nm:lower(), 1, true) then return id, nm end
+			end
+		end
+	end
+	if open and #ids == 1 then return ids[1], ns.NpcName and ns.NpcName(ids[1]) end
+end
 stepIcon = function(s)
 	if not s then return nil end
 	if s.k ~= "objective" then return STEP_ICON[s.k] end
@@ -1646,6 +1671,11 @@ fill = function()
 			local nm = ns.NpcName and ns.NpcName(d)
 			who, whoId = nm and ("Beute von " .. nm) or "Beute von …", d
 		end
+	end
+	-- a kill objective of named mobs: the one of the first open objective ("Töten: X")
+	if not who then
+		local k, nm = killNpc(s)
+		if k then who, whoId = nm and ("Töten: " .. nm) or "Töten: …", k end
 	end
 	win.who:SetText(who or "")
 	showPortrait(who and whoId)
