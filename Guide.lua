@@ -1564,20 +1564,45 @@ local function objectiveKind(s)
 	if (tonumber(s.gathers) or 0) > 0 then return "loot" end
 	return nil
 end
--- the one mob a quest item drops from (30.11.2026: "for drops from a certain NPC, show the NPC too"): on a loot
--- objective, when the plan's mobs2 names exactly one mob (kind 2) for the quest. Area drops of many mobs: none.
+-- the mob a quest item drops from (30.11.2026: "for drops from a certain NPC, show the NPC too"): on a loot
+-- objective, from the plan's mobs2 (kind 2) for the quest. Several drop mobs (30.11.2026: "Sind wir endlich da,
+-- Yeti?" 977, the Pristine Yeti Horn drops from 7459 Ice Thistle Matriarch and 7460 Ice Thistle Patriarch) still get
+-- a face: the targeted one when it is one of them, else the one with the best drop chance in plan.drops (npc, quest,
+-- percent, corpses, ... - as MapRoute.lua dropChance), else the first. More than DROP_FACE_MAX mobs is an area drop
+-- (e.g. 44 kinds): no face. Returns id, several (true: "Beute von X u. a."). dropMany: the current step's drop has
+-- several mobs - a target change refreshes the window then (onEvent).
+local DROP_FACE_MAX = 3
+local dropMany = false
+local function npcIdOf(unit)
+	local g = UnitGUID(unit)
+	if not g or (issecretvalue and issecretvalue(g)) then return nil end
+	return tonumber(g:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)"))
+end
 local function dropNpc(s)
 	if not (s and s.k == "objective" and s.q) or objectiveKind(s) ~= "loot" then return nil end
 	local m2 = plan and plan.mobs2
 	if type(m2) ~= "table" then return nil end
-	local id
+	local ids, isDrop = {}, {}
 	for i = 1, #m2 - 3, 4 do
-		if m2[i + 1] == s.q and m2[i + 2] == 2 then
-			if id and id ~= m2[i] then return nil end
-			id = m2[i]
+		if m2[i + 1] == s.q and m2[i + 2] == 2 and not isDrop[m2[i]] then
+			isDrop[m2[i]] = true
+			ids[#ids + 1] = m2[i]
 		end
 	end
-	return id
+	if #ids == 0 or #ids > DROP_FACE_MAX then return nil end
+	if #ids == 1 then return ids[1], false end
+	local t = npcIdOf("target")
+	if t and isDrop[t] then return t, true end
+	local best, bestPct
+	local d = plan.drops
+	if type(d) == "table" then
+		for i = 1, #d - 3, 4 do
+			if d[i + 1] == s.q and isDrop[d[i]] and (tonumber(d[i + 2]) or 0) > (bestPct or 0) then
+				best, bestPct = d[i], tonumber(d[i + 2])
+			end
+		end
+	end
+	return best or ids[1], true
 end
 -- the mob of the first open kill objective (30.11.2026: "Offene Rechnungen": first Radley, then Durgen): the plan's
 -- mobs2 kill mobs (kind 1) of the quest, matched by name against the open objectives' texts; one kill mob alone
@@ -1901,12 +1926,14 @@ fill = function()
 		local n_ = steps[G.idx + 1]
 		if n_ and (n_.k == "accept" or n_.k == "turnin") then who, whoId = n_.npc, n_.nid end
 	end
-	-- a drop from one certain mob: that mob, with portrait ("Beute von X"; the name once the client knows it)
+	-- a drop: that mob, with portrait ("Beute von X"; "X u. a." when more mobs drop it; the name once the client knows it)
+	dropMany = false
 	if not who then
-		local d = dropNpc(s)
+		local d, many = dropNpc(s)
 		if d then
 			local nm = ns.NpcName and ns.NpcName(d)
-			who, whoId = nm and ("Beute von " .. nm) or "Beute von …", d
+			who, whoId = "Beute von " .. (nm or "…") .. (many and " u. a." or ""), d
+			dropMany = many and true or false
 		end
 	end
 	-- a kill objective of named mobs: the one of the first open objective ("Töten: X")
@@ -2206,6 +2233,8 @@ local function onEvent(_, ev, a, b)
 		onNpc(ev)
 	elseif ev == "PLAYER_TARGET_CHANGED" then
 		pcall(onUnitSeen, "target")
+		-- a drop of several mobs: the targeted one becomes the face (dropNpc)
+		if dropMany and refresh and win and win:IsShown() then refresh() end
 	elseif ev == "ZONE_CHANGED_NEW_AREA" then
 		if steps and G then C_Timer.After(1, function() pcall(followAhead) end) end
 	elseif ev == "UPDATE_MOUSEOVER_UNIT" then
