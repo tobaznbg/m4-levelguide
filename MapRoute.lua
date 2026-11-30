@@ -750,10 +750,8 @@ local function updatePlate(unit)
 		holder.tex:SetTexture(PLATE_ICON[kind])
 		holder.tex:SetTexCoord(unpack(PLATE_COORD[kind] or PLATE_COORD[1]))
 	end
-	local pct, corpses, fromAll
-	if kind == 2 then pct, corpses, fromAll = dropChance(npc, kindQ, kindItem) end
-	-- white: from all players, grey: only from own loot so far
-	holder.txt:SetText(pct and ((fromAll and "|cffffffff" or "|cffb0b0b0") .. pct .. "%|r") or "")
+	-- no drop chance next to the bag (30.11.2026: wanted without it); the guide window still shows it
+	holder.txt:SetText("")
 	holder:Show()
 	plateDiag("shown", ("visible %s at %s,%s tex %s"):format(tostring(holder:IsVisible()), tostring(holder:GetLeft()),
 		tostring(holder:GetTop()), tostring(holder.tex:GetTexture())))
