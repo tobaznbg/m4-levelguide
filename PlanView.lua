@@ -10,6 +10,7 @@ local ADDON, ns = ...
 local PV = {}
 ns.PlanView = PV
 local win, split, figures, overview
+local openKey -- the list's section held open (the current step's)
 
 local ICON = {
 	accept = "Interface\\GossipFrame\\AvailableQuestIcon", turnin = "Interface\\GossipFrame\\ActiveQuestIcon",
@@ -40,19 +41,36 @@ end
 
 local function fmt(sec) return api() and api().fmtTime(sec or 0) or tostring(math.floor((sec or 0) / 60)) .. " min" end
 
--- the list: a header where the zone changes (steps without a place stay under the last one)
+-- the list: a header where the zone changes (steps without a place stay under the last one), with the section's
+-- planned levels and time ("Hyjal · Stufe 57–58 · 1 h 20 min")
 local function entries()
 	local steps, idx = state()
 	local out = {}
 	if not steps then return out end
-	local zone, n = nil, 0
+	local zone, n, head, secs, active = nil, 0, nil, 0, nil
+	local lvlOf = function(i) local l = api() and api().plannedLevel(i); return l and math.floor(tonumber(l) or 0) or nil end
+	local from, last
+	local function close()
+		if not head then return end
+		local lv = (from and last and from ~= last and (from .. "–" .. last)) or (from and tostring(from)) or nil
+		local bits = {}
+		if lv then bits[#bits + 1] = "Stufe " .. lv end
+		if secs >= 60 then bits[#bits + 1] = fmt(secs) end
+		if #bits > 0 then head.header = ("%s  |cffa0a0a0·  %s|r"):format(head.zone, table.concat(bits, "  ·  ")) end
+	end
 	for i, s in ipairs(steps) do
 		local z = zoneOf(s) or zone or "Unterwegs"
 		if z ~= zone then
+			close()
 			n = n + 1
 			zone = z
-			out[#out + 1] = { header = z, key = "h" .. n }
+			head, secs = { header = z, zone = z, key = "h" .. n }, 0
+			from = lvlOf(i)
+			out[#out + 1] = head
 		end
+		secs = secs + (tonumber(s.s) or 0)
+		if i == idx then active = head.key end
+		last = lvlOf(i)
 		out[#out + 1] = {
 			key = i, i = i, s = s,
 			name = ("%d. %s"):format(i, api() and api().stepLine(s) or (s.n or s.k)),
@@ -60,7 +78,8 @@ local function entries()
 			color = (i < idx and GREY) or (i == idx and GREEN) or nil,
 		}
 	end
-	return out
+	close()
+	return out, active
 end
 
 -- the card of one step
@@ -387,7 +406,7 @@ local function build()
 	win = ns.NativeWindow.New({ name = "M4LGPlanFrame", title = "m4 Levelplan", icon = "Interface\\Icons\\INV_Misc_Map_01",
 		width = 760, height = 560 })
 	win:AddTab({ key = "steps", title = "Schritte", icon = "Interface\\Icons\\INV_Misc_Map_01", build = function(page)
-		split = ns.NativeWindow.Split(page, { listWidth = 340, onSelect = showStep,
+		split = ns.NativeWindow.Split(page, { listWidth = 340, onSelect = showStep, folded = true,
 			cardAtlas = "Profession-background-card-leatherworking" })
 	end, onShow = function() PV.Refresh(true) end })
 	win:AddTab({ key = "overview", title = "Übersicht", icon = "Interface\\Icons\\INV_Misc_Note_01", build = function(page)
@@ -409,7 +428,14 @@ end
 function PV.Refresh(toCurrent)
 	if not (win and win.frame:IsShown()) then return end
 	if split then
-		split.SetEntries(entries())
+		local list, active = entries()
+		-- all sections start folded, the current step's section open; when it moves on, the old one folds back
+		if active ~= openKey then
+			if openKey then split.collapsed[openKey] = nil end
+			if active then split.collapsed[active] = false end
+			openKey = active
+		end
+		split.SetEntries(list)
 		if toCurrent then
 			local _, idx = state()
 			split.Select(idx)

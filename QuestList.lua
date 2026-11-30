@@ -3,6 +3,7 @@
 -- Ordered by the plan, in groups:
 --   Jetzt          the quest of the current step (or of the accept / turn-in a walk leads to)
 --   Abgabe bereit  finished quests, in the order the plan turns them in, with the NPC to go to
+--   Abgabe später  finished quests the plan turns in later, not at the next stop (with the clock)
 --   Offen          the plan's other quests, in plan order, with their open objectives
 --   Nicht im Plan  quests the plan does not have (folded at first)
 --   Gruppe & Dungeon  dungeon / raid / group quests (folded at first)
@@ -20,6 +21,7 @@ local ICON = {
 local GROUPS = {
 	{ key = "now", title = "Jetzt" },
 	{ key = "done", title = "Abgabe bereit" },
+	{ key = "later", title = "Abgabe später" },
 	{ key = "open", title = "Offen" },
 	{ key = "free", title = "Nicht im Plan", folded = true },
 	{ key = "group", title = "Gruppe & Dungeon", folded = true },
@@ -98,7 +100,7 @@ local function collect()
 			if n and (n.k == "accept" or n.k == "turnin") then nowQ = n.q end
 		end
 	end
-	local out = { now = {}, done = {}, open = {}, free = {}, group = {} }
+	local out = { now = {}, done = {}, later = {}, open = {}, free = {}, group = {} }
 	local total = 0
 	for i = 1, C_QuestLog.GetNumQuestLogEntries() do
 		local info = C_QuestLog.GetInfo(i)
@@ -116,6 +118,7 @@ local function collect()
 			if nowQ and q == nowQ then g = "now"
 			elseif tag and GROUP_TAG[tag.tagID] and not order[q] then g = "group"
 			elseif not order[q] then g = "free"
+			elseif e.done and e.later then g = "later"
 			elseif e.done then g = "done"
 			else g = "open" end
 			table.insert(out[g], e)
@@ -129,7 +132,7 @@ local function collect()
 		if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
 		return a.q < b.q
 	end
-	table.sort(out.done, byPlan); table.sort(out.open, byPlan)
+	table.sort(out.done, byPlan); table.sort(out.later, byPlan); table.sort(out.open, byPlan)
 	table.sort(out.free, byLevel); table.sort(out.group, byLevel)
 	return out, total
 end
