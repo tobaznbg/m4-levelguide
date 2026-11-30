@@ -293,7 +293,37 @@ local function draw()
 			-- objective loops are not drawn: for kill and collect quests the game's own quest areas show better
 			-- where to go than one planned loop through them
 			if s.path and c and showLoop(s) then polyline(s.path, cur and half * 1.6 or half, c, a, gap) end
-			if s.m and s.x and s.k ~= "travel" and c then
+			-- the current collecting step: each of its places, as on the minimap (30.11.2026: only the first of
+			-- four ponds was on the world map) - the next one large and gold, lately visited / used up ones grey
+			local spotsHere = cur and s.k == "objective" and s.t ~= "kill" and s.pts and s.pts[1]
+			if spotsHere then
+				local sp = ns.spots and ns.spots.idx == i and ns.spots or nil
+				local now = GetTime()
+				for j = 2, #s.pts - 1, 2 do
+					local x, y = canvasXY(s.pts[1], s.pts[j], s.pts[j + 1])
+					if x then
+						local k = j / 2
+						local seen = sp and sp.visited[k]
+						local col = COLOR.objective
+						local big = sp and sp.target == k
+						if big then col = { 1, 0.85, 0.1 } elseif seen and now - seen <= (sp.again or 300) then col = { 0.5, 0.5, 0.5 } end
+						nDot = nDot + 1
+						local d = dot(nDot)
+						local size = big and dotSize * 1.2 or dotSize * 0.75
+						d:SetSize(size, size)
+						d:ClearAllPoints()
+						d:SetPoint("CENTER", overlay, "TOPLEFT", x, -y)
+						d.icon:SetTexture(CIRCLE)
+						d.icon:SetVertexColor(col[1], col[2], col[3], 1)
+						d.glow:SetSize(size * 1.7, size * 1.7)
+						d.glow:SetVertexColor(1, 1, 1, 0.45)
+						d.glow:SetShown(big)
+						d.entries = { { i = i, k = "objective", n = (s.n or "?") .. (big and " – nächster Ort" or "") } }
+						d:Show()
+					end
+				end
+			end
+			if s.m and s.x and s.k ~= "travel" and c and not spotsHere then
 				local x, y = canvasXY(s.m, s.x, s.y)
 				if x then
 					local g
@@ -623,8 +653,14 @@ local function update()
 	shownMap = WorldMapFrame:GetMapID()
 	local _, idx, pid
 	if ns.GuideState then _, idx, pid = ns.GuideState() end
+	local sp, spKey = ns.spots, ""
+	if sp and sp.idx == idx then
+		local n, now = 0, GetTime()
+		for _, seen in pairs(sp.visited) do if now - seen <= (sp.again or 300) then n = n + 1 end end
+		spKey = tostring(sp.target) .. "/" .. n
+	end
 	local key = table.concat({ tostring(shownMap), tostring(pid), tostring(idx), math.floor(W), math.floor(H),
-		math.floor(scale * 10), tostring(M4LevelGuideDB and M4LevelGuideDB.noMapRoute) }, ":")
+		math.floor(scale * 10), tostring(M4LevelGuideDB and M4LevelGuideDB.noMapRoute), spKey }, ":")
 	if key == lastKey then return end
 	lastKey = key
 	local ok, err = pcall(draw)

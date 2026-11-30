@@ -21,6 +21,8 @@ addon. Do not download the source code.
 
 - The NPC of the next accept / turn-in step gets a quest symbol over his nameplate (`/m4lg plaketten` switches
   friendly NPC nameplates on); in his dialog the step's quests are highlighted green
+- Collecting: the arrow leads to the nearest place not visited lately; the world map and the minimap show all places
+  of the step (the next one gold); a place where an objective got finished is not offered again
 - World map: a clock on the game's "?" of a finished quest the plan turns in later (the mouse shows the step and
   about when); handing it in anyway is fine, the guide ticks the step off
 - The whole plan in the game: the minimap button (left click; right click: the step window on / off) or `/m4lg plan`

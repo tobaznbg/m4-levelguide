@@ -14,8 +14,10 @@ local ARRIVE_YD, WAYPOINT_YD, LEARN_YD, FAR_YD, LEVEL_OFF = 40, 15, 80, 1000, 2
 local SPAWN_YD, SPAWN_AGAIN = 10, 300          -- collecting: a place counts as visited within, for (s)
 local JOIN_YD = 25   -- farther off the route than this, the arrow leads straight onto it
 local KILL_SPOT_YD = 45   -- a kill while collecting marks the nearest place within this as visited (ranged kills)
+local USED_YD = 40   -- an objective finished within this of a collecting place: that place is used up for the step
 local SHOW_ARROW = false   -- the direction arrow in the window (the minimap route replaces it)
 local visitedPts, visitedFor = {}, nil
+local spotDoneN   -- collecting: objectives of the step's quest finished when last looked (nil: not looked yet)
 local KIND = { grind = "Mobs töten", accept = "Annehmen", objective = "Ziele erledigen", turnin = "Abgeben", travel = "Laufen",
 	fly = "Fliegen", hearth = "Ruhestein", learn = "Flugpunkt lernen", abandon = "Quest abbrechen" }
 local MOVE = { travel = true, fly = true, hearth = true }
@@ -1276,12 +1278,27 @@ local function build()
 		-- collecting (the website sends t and the places pts): the arrow leads to the nearest place not visited in
 		-- the last SPAWN_AGAIN seconds (a place passed within SPAWN_YD counts as visited - looted or empty)
 		if s.k == "objective" and s.t ~= "kill" and s.pts and s.pts[1] then
-			if visitedFor ~= G.idx then visitedFor, visitedPts = G.idx, {} end
+			if visitedFor ~= G.idx then visitedFor, visitedPts, spotDoneN = G.idx, {}, nil end
 			local pm = s.pts[1]
 			local qx, qy = playerOn(pm)
 			if qx then
 				local best, bd, bk
 				local now = GetTime()
+				-- a place where an objective of the quest just got finished is used up for this step - it is not
+				-- offered again after SPAWN_AGAIN (30.11.2026, Verbreitete Verderbnis: four ponds, each fills its own
+				-- vial Nr. 1-4; the first pond would have come back after 5 minutes). Respawning things finish
+				-- their objective only with the last one, so for them nothing changes.
+				local nd = 0
+				for _, o in ipairs(s.q and C_QuestLog.GetQuestObjectives(s.q) or {}) do if o.finished then nd = nd + 1 end end
+				if spotDoneN and nd > spotDoneN then
+					local ud, uk
+					for i = 2, #s.pts - 1, 2 do
+						local dd = vec(pm, qx, qy, s.pts[i], s.pts[i + 1])
+						if dd and dd <= USED_YD and (not ud or dd < ud) then ud, uk = dd, i / 2 end
+					end
+					if uk then visitedPts[uk] = math.huge end
+				end
+				spotDoneN = nd
 				for i = 2, #s.pts - 1, 2 do
 					local k = i / 2
 					local seen = visitedPts[k]
@@ -2002,7 +2019,7 @@ selectGuide = function(g, byHand)
 	end
 	plan, steps = g, g.steps
 	G.idx = math.max(1, math.min(tonumber(G.idx) or 1, #steps + 1))
-	hold, offSince, naHint, naStep, visitedFor = false, nil, nil, nil, nil
+	hold, offSince, naHint, naStep, visitedFor, spotDoneN = false, nil, nil, nil, nil, nil
 	advance()
 	if steps[G.idx] then nearestWaypoint(steps[G.idx]) end
 	if ns.Fire then ns.Fire("guide", g.id) end
