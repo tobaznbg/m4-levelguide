@@ -548,11 +548,48 @@ local function findPull()
 	end
 	return nil
 end
+-- Away from the quest area (30.11.2026: went to the village in the middle of it): an objective step whose area
+-- the player left by more than AWAY_YD shows the walk there again (the travel step before it: its line, arrow and
+-- distance, "Zurück ins Questgebiet") until he is within BACK_YD of it again. The objective stays the current step
+-- (its time, the stats); the walk is only shown.
+local AWAY_YD, BACK_YD = 250, 120
+local away = nil
+local function areaDist(t)
+	local best
+	if t.pts and t.pts[1] then
+		local pm = t.pts[1]
+		local px, py = playerOn(pm)
+		if not px then return nil end
+		for i = 2, #t.pts - 1, 2 do
+			local d = vec(pm, px, py, t.pts[i], t.pts[i + 1])
+			if d and (not best or d < best) then best = d end
+		end
+	end
+	if not best and t.m and t.x then
+		local px, py = playerOn(t.m)
+		if not px then return nil end
+		best = vec(t.m, px, py, t.x, t.y)
+	end
+	return best
+end
+local function findAway()
+	if not (steps and G) or dRun then return nil end
+	local s, w = steps[G.idx], steps[G.idx - 1]
+	if not (s and s.k == "objective" and w and w.k == "travel" and w.path and w.path[1]) or stateDone(s) then return nil end
+	local d = areaDist(s)
+	if not d then return away end
+	if away then return d > BACK_YD and G.idx - 1 or nil end
+	return d > AWAY_YD and G.idx - 1 or nil
+end
+local function shownIdx() return pulled or away or (G and G.idx) end
 local function updatePull()
-	local j = findPull()
-	if j ~= pulled then
-		pulled = j
+	local j, a_ = findPull(), findAway()
+	if j ~= pulled or a_ ~= away then
+		pulled, away = j, a_
+		local sh = steps and steps[shownIdx()]
+		if sh then nearestWaypoint(sh) end
 		if refresh then refresh() end
+		if ns.Fire then ns.Fire("step", G.idx) end
 	end
 end
 
@@ -1182,7 +1219,7 @@ local function build()
 			end
 			refresh()
 		end
-		local s = steps and ((pulled and steps[pulled]) or steps[G.idx])
+		local s = steps and steps[shownIdx()]
 		-- a hearth step is done once the player stands at its inn, however he got there (hearthstone, Astral
 		-- Recall, a mage portal, on foot)
 		if s and s.k == "hearth" and s.m and s.x then
@@ -1313,7 +1350,7 @@ local function build()
 		if joinX then d, b = vec(m, px, py, joinX, joinY) end   -- off the route: straight onto it first
 		if s.k == "travel" and s.x then
 			local dt = vec(s.m, px, py, s.x, s.y)
-			if dt and dt < ARRIVE_YD then setIndex(G.idx + 1); advance(); return end
+			if dt and dt < ARRIVE_YD and not away then setIndex(G.idx + 1); advance(); return end
 		end
 		local facing = GetPlayerFacing and GetPlayerFacing()
 		if d and facing then
@@ -1757,7 +1794,7 @@ fill = function()
 		win.arrow:Hide(); win.dist:SetText("")
 		return
 	end
-	local s = (pulled and steps[pulled]) or steps[G.idx]
+	local s = steps[shownIdx()]
 	if not s then
 		win.head:SetText(("Schritt %d/%d"):format(#steps, #steps))
 		win.name:SetText(plan.kind == "dungeon" and ("Guide fertig – " .. tostring(plan.dungeon or "Dungeon") .. " kann kommen") or "Plan fertig")
@@ -1785,7 +1822,11 @@ fill = function()
 	end
 	-- leaving a quest's cave (caveMode "out"): only "Höhle verlassen" with its own symbol - no quest, NPC or
 	-- portrait (that mixed the next NPC into it); no arrow and distance either (tick)
-	local cave = not pulled and caveMode() == "out"
+	local cave = not pulled and not away and caveMode() == "out"
+	if away and s == steps[away] and not pulled then
+		head = "Zurück ins Questgebiet"
+		name = (steps[G.idx] and steps[G.idx].n) or name
+	end
 	if pulled and s == steps[pulled] then
 		head = s.k == "accept" and "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:-1|t Gleich hier annehmen"
 			or "|TInterface\\GossipFrame\\ActiveQuestIcon:13:13:0:-1|t Gleich hier abgeben"
@@ -2111,7 +2152,7 @@ if ns.On then
 end
 
 -- for the map route (MapRoute.lua): the plan's steps and the current step
-ns.GuideState = function() return steps, G and G.idx, plan and plan.id end
+ns.GuideState = function() return steps, G and shownIdx(), plan and plan.id end
 -- the guide shown (MapRoute.lua: its mobs and drop chances for the nameplates)
 ns.CurrentPlan = function() return plan end
 -- for the plan window (PlanView.lua) and the minimap button (Minimap.lua)
