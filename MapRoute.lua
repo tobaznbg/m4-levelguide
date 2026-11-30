@@ -179,7 +179,7 @@ local function draw()
 	if ns.GuideState then steps, idx = ns.GuideState() end
 	local on = not (M4LevelGuideDB and M4LevelGuideDB.noMapRoute)
 	if on and steps and idx and steps[idx] then
-		local half = 2 / scale
+		local half = 1 / scale   -- 2 px wide (was 4: too thick on the world map, 29.11.2026)
 		local gap = 5 / scale
 		local dotSize = 16 / scale
 		local groups = {}
@@ -569,11 +569,11 @@ end
 -- A sword on the nameplate of a mob to be killed for a quest, a bag on one that drops a quest item - as long as
 -- that objective is open in the quest log (to do without Questie). The plan carries the mobs of its quests
 -- (plan.mobs = { npc, quest, kind, ... }, kind 1 kill / 2 drop / 3 use the quest item on him; planner from QuestieDB).
--- the game's own textures (no third-party art in the addon): skull raid marker = kill, bag icon (border trimmed) = loot,
--- use = the icon of the item to use (plan's item, else QuestItem.lua), a gear when neither is known yet
-local PLATE_ICON = { [1] = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8", [2] = "Interface\\Icons\\INV_Misc_Bag_10",
-	[3] = "Interface\\Icons\\INV_Misc_Gear_01" }
-local PLATE_COORD = { [1] = { 0, 1, 0, 1 }, [2] = { 0.08, 0.92, 0.08, 0.92 }, [3] = { 0.08, 0.92, 0.08, 0.92 } }
+-- the addon's own step icons (media/icons, as in the step window, 29.11.2026): sword = kill, bag = loot; use = the icon
+-- of the item to use (plan's item, else QuestItem.lua), the flask when neither is known yet
+local MICONS = "Interface\\AddOns\\m4-levelguide\\media\\icons\\"
+local PLATE_ICON = { [1] = MICONS .. "kill", [2] = MICONS .. "loot", [3] = MICONS .. "use" }
+local PLATE_COORD = { [1] = { 0, 1, 0, 1 }, [2] = { 0, 1, 0, 1 }, [3] = { 0, 1, 0, 1 } }
 local RANK = { [3] = 1, [1] = 2, [2] = 3 }   -- one mob, several open quests: use before kill before loot
 local PLATE_SIZE, PLATE_X, PLATE_Y = 16, -17, -7   -- as Questie (nameplateX / nameplateY defaults)
 local plateMobs   -- npc id -> { { q, kind, item }, ... }
@@ -588,6 +588,7 @@ local function mobsOfPlan()
 	local plan = (ns.CurrentPlan and ns.CurrentPlan()) or (M4LevelGuideData and M4LevelGuideData.plan)
 	local list, step = plan and plan.mobs2, 4
 	if type(list) ~= "table" then list, step = plan and plan.mobs, 3 end
+	-- every mob that can drop a quest item gets the bag, also an area drop of 44 mob kinds (29.11.2026: wanted so)
 	if type(list) == "table" then
 		for i = 1, #list - step + 1, step do
 			local npc = list[i]

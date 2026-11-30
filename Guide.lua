@@ -27,7 +27,7 @@ local hold = false      -- stepped back by hand: the current step is not skipped
 local offSince          -- since when the plan does not fit (GetTime), nil when it fits
 local dRun              -- the dungeon run going on (dungeonCheck), nil outside instances
 local doneQ = {}        -- quests turned in this session (IsQuestFlaggedCompleted can lag behind)
-local win, refresh, relayout, goalText, selectGuide, toggleMenu, wayBack, levelHint, rateMenu
+local win, refresh, relayout, goalText, selectGuide, toggleMenu, wayBack, levelHint, rateMenu, stepIcon, travelText, showPortrait
 
 -- quest state ---------------------------------------------------------------------------------------------
 local function flagged(q)
@@ -267,20 +267,36 @@ end)
 -- a step done by itself (not ">" / "<" by hand) gets a sound, so it is noticed without looking at the window;
 -- once per STEP_SOUND_GAP (several steps ticked off at once ring once), not in the first seconds after login
 -- (steps already done are passed over then)
--- the ready-check bell: short, clear, not used by anything else while questing (the map ping was too soft)
-local STEP_SOUND = (SOUNDKIT and SOUNDKIT.READY_CHECK) or 8960
-local STEP_SOUND_GAP, quietUntil, lastSound = 1, GetTime() + 10, 0
-local function stepSound()
+-- Two sounds (29.11.2026): the important moments - arrived in the quest area (a walk ends at an objective) and a
+-- quest's objectives done - get the ready-check bell (short, clear, not used by anything else while questing); every
+-- other step (a walk leg, accept, turn-in, a flight) only the soft map ping. Several steps at once: the important one.
+local SOUND_CLEAR = (SOUNDKIT and SOUNDKIT.READY_CHECK) or 8960
+local SOUND_SOFT = (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175
+local STEP_SOUND_GAP, quietUntil, lastSound, lastClear = 1, GetTime() + 10, 0, 0
+local function stepSound(from, to)
 	local t = GetTime()
-	if t < quietUntil or t - lastSound < STEP_SOUND_GAP then return end
-	lastSound = t
-	PlaySound(STEP_SOUND, "Master")
+	if t < quietUntil then return end
+	local clear = false
+	for j = from, to - 1 do
+		if steps[j] and steps[j].k == "objective" then clear = true end   -- objectives done
+	end
+	local prev, now = steps[to - 1], steps[to]
+	if now and now.k == "objective" and prev and MOVE[prev.k] then clear = true end   -- arrived in the quest area
+	if clear then
+		if t - lastClear < STEP_SOUND_GAP then return end
+		lastClear, lastSound = t, t
+		PlaySound(SOUND_CLEAR, "Master")
+	else
+		if t - lastSound < STEP_SOUND_GAP then return end
+		lastSound = t
+		PlaySound(SOUND_SOFT, "Master")
+	end
 end
 
 local function setIndex(i, byHand)
 	local to = math.max(1, math.min(i, #steps + 1))
 	if G.idx ~= to then closeStep(byHand) end
-	if byHand == nil and to > (G.idx or 1) then stepSound() end
+	if byHand == nil and to > (G.idx or 1) then stepSound(G.idx or 1, to) end
 	G.idx = to
 	hold = byHand == "back"
 	offSince = nil
@@ -672,6 +688,15 @@ local function groupDigits(n)
 end
 
 -- window ---------------------------------------------------------------------------------------------------
+-- a distance: in a German client meters (1 yd = 0.9144 m; from 1000 m "1,2 km"), else yards (29.11.2026)
+local METRIC = GetLocale and GetLocale() == "deDE"
+local function fmtDist(yd)
+	if not METRIC then return ("%.0f yd"):format(yd) end
+	local m = yd * 0.9144
+	if m >= 1000 then return (("%.1f km"):format(m / 1000):gsub("%.", ",")) end
+	return ("%.0f m"):format(m)
+end
+
 local function fmtTime(sec)
 	sec = math.floor(sec + 0.5)
 	local h, m = math.floor(sec / 3600), math.floor(sec % 3600 / 60)
@@ -790,6 +815,7 @@ end
 -- content (empty lines take no room). The field names (win.head, name, objs, npc, next, timing, rest, xp, hint,
 -- dist, guideBtn) stay what the rest of the file writes to.
 local WIN_W = 300
+local PORTRAIT = 56   -- the NPC portrait left of the window (px)
 local function fontOr(name, fallback) return (rawget(_G, name) and name) or fallback end
 -- the next step right under the NPC (an arrow in front, no rule any more)
 local LAYOUT = { { "name", 4 }, { "who", 3 }, { "next", 4 }, { "objs", 6 }, { "npc", 4 }, { "hint", 6 } }
@@ -842,8 +868,10 @@ local function build()
 	win:SetFrameStrata("MEDIUM")
 	win:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
 	win:SetBackdropColor(0, 0, 0, 0.35)
-	win:SetScript("OnEnter", function(self) self:SetBackdropColor(0, 0, 0, 0.6) end)
-	win:SetScript("OnLeave", function(self) if not self:IsMouseOver() then self:SetBackdropColor(0, 0, 0, 0.35) end end)
+	-- (the portrait left of it shares the ground)
+	local function ground(a) win:SetBackdropColor(0, 0, 0, a); if win.portrait then win.portrait:SetBackdropColor(0, 0, 0, a) end end
+	win:SetScript("OnEnter", function() ground(0.6) end)
+	win:SetScript("OnLeave", function(self) if not self:IsMouseOver() then ground(0.35) end end)
 	win:SetClampedToScreen(true)
 	win:EnableMouse(true); win:SetMovable(true); win:RegisterForDrag("LeftButton")
 	win:SetScript("OnDragStart", win.StartMoving)
@@ -969,6 +997,20 @@ local function build()
 	rb:SetScript("OnLeave", function() rt:SetTextColor(0.5, 0.5, 0.5) end)
 	rb:SetScript("OnClick", function() rateMenu(rb) end)
 	win.rateBtn = rb
+	-- the NPC of the step as an animated portrait left of the window (like ElvUI's unit portraits, 29.11.2026):
+	-- head and shoulders; joined to the window without a gap or border, as tall as the window, on the window's own ground
+	-- (29.11.2026); shown only with an NPC id (accept / turn-in, or on the way to one)
+	local pf = CreateFrame("Frame", nil, win, "BackdropTemplate")
+	pf:SetWidth(PORTRAIT)
+	pf:SetPoint("TOPRIGHT", win, "TOPLEFT", 0, 0)
+	pf:SetPoint("BOTTOMRIGHT", win, "BOTTOMLEFT", 0, 0)
+	pf:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+	pf:SetBackdropColor(0, 0, 0, 0.35)
+	local pm = CreateFrame("PlayerModel", nil, pf)
+	pm:SetAllPoints()
+	pf.model = pm
+	pf:Hide()
+	win.portrait = pf
 
 	local acc, accText = 0, 0
 	local function tick(_, el)
@@ -1055,7 +1097,7 @@ local function build()
 					local _, bb = vec(pm, qx, qy, s.pts[best], s.pts[best + 1])
 					local facing = GetPlayerFacing and GetPlayerFacing()
 					if facing and bb then win.arrow:SetRotation(bb - facing); win.arrow:Show() else win.arrow:Hide() end
-					win.dist:SetText(("%.0f yd"):format(bd))
+					win.dist:SetText(fmtDist(bd))
 					return
 				end
 			end
@@ -1136,7 +1178,7 @@ local function build()
 		local togo = d
 		if joinX and d then togo = d + joinRest
 		elseif d and pathLen(s) > 0 and wp <= pathLen(s) and s.k ~= "objective" then togo = d + pathRest(s, wp) end
-		win.dist:SetText(togo and ("%.0f yd"):format(togo) or "")
+		win.dist:SetText(togo and fmtDist(togo) or "")
 	end
 	win:SetScript("OnUpdate", function(self, el) ns.Time("guide:update", tick, self, el) end)
 end
@@ -1216,6 +1258,115 @@ levelHint = function()
 	local d = UnitLevel("player") - pl
 	if math.abs(d) < 3 then return nil end
 	return ("Du bist %d Stufen %s dem Plan – neu planen lohnt sich"):format(math.abs(d), d > 0 and "über" or "unter")
+end
+
+-- portrait -------------------------------------------------------------------------------------------------------
+-- the NPC by id (plan step field nid); the client knows a creature's model only once it has its data (seen it this
+-- session or cached): until then the model stays empty and is asked again on each refresh (every 2 s at most)
+showPortrait = function(id)
+	local pf = win and win.portrait
+	if not pf then return end
+	id = tonumber(id)
+	if not id or dRun then pf:Hide(); pf.id = nil; return end
+	local m = pf.model
+	local empty = not (m.GetModelFileID and m:GetModelFileID())
+	if pf.id ~= id or (empty and GetTime() - (pf.at or 0) > 2) then
+		pf.id, pf.at = id, GetTime()
+		if m.ClearModel then m:ClearModel() end
+		pcall(m.SetCreature, m, id)
+		if m.SetPortraitZoom then m:SetPortraitZoom(0.65) end   -- a bit further out: head and chest
+		if m.SetCamDistanceScale then m:SetCamDistanceScale(1) end
+	end
+	pf:Show()
+end
+
+-- step icon ------------------------------------------------------------------------------------------------------
+-- In front of the step's name what to do there (29.11.2026): accept / turn in the game's own gold ! / ?, the rest
+-- our own icons in the same gold style (media/icons, 64x64 TGA, drawn as SVG and rendered with Edge):
+-- kill a sword, loot / collect a bag, use an item its own icon (else a flask), click an object a cog, fly wings,
+-- hearth the hearthstone, learn a flight point wings with a green plus, walk footprints, abandon a red X, grind
+-- crossed swords.
+local ICONS = "Interface\\AddOns\\m4-levelguide\\media\\icons\\"
+local STEP_ICON = {
+	accept = "Interface\\GossipFrame\\AvailableQuestIcon", turnin = "Interface\\GossipFrame\\ActiveQuestIcon",
+	fly = ICONS .. "fly", hearth = ICONS .. "hearth", learn = ICONS .. "learn", abandon = ICONS .. "abandon",
+	grind = ICONS .. "grind", travel = ICONS .. "walk",
+}
+local KILL_ICON, LOOT_ICON, OBJECT_ICON, USE_ICON = ICONS .. "kill", ICONS .. "loot", ICONS .. "object", ICONS .. "use"
+-- (MapRoute.lua puts kill / loot / use on the mobs' nameplates too)
+-- what the objective of quest q asks for: "use" (item icon), "loot", "kill", "object" - from the quest log, else from
+-- the plan's mobs2 (kind 1 kill, 2 loot, 3 use) and the step's own counts
+local function objectiveKind(s)
+	if ns.QuestItem and inLog(s.q) then
+		local id, _, icon = ns.QuestItem(s.q)
+		if id and not C_QuestLog.IsComplete(s.q) then return "use", icon end
+	end
+	local kill, loot, obj = false, false, false
+	if inLog(s.q) then
+		for _, o in ipairs(C_QuestLog.GetQuestObjectives(s.q) or {}) do
+			if not o.finished then
+				if o.type == "monster" then kill = true elseif o.type == "item" then loot = true elseif o.type == "object" then obj = true end
+			end
+		end
+	end
+	if not (kill or loot or obj) then
+		local m2 = plan and plan.mobs2
+		if type(m2) == "table" then
+			for i = 1, #m2 - 3, 4 do
+				if m2[i + 1] == s.q then
+					if m2[i + 2] == 3 then return "use" elseif m2[i + 2] == 2 then loot = true elseif m2[i + 2] == 1 then kill = true end
+				end
+			end
+		end
+	end
+	if loot then return "loot" end
+	if kill or (tonumber(s.kills) or 0) > 0 then return "kill" end
+	if obj then return "object" end
+	if (tonumber(s.gathers) or 0) > 0 then return "loot" end
+	return nil
+end
+-- the one mob a quest item drops from (30.11.2026: "for drops from a certain NPC, show the NPC too"): on a loot
+-- objective, when the plan's mobs2 names exactly one mob (kind 2) for the quest. Area drops of many mobs: none.
+local function dropNpc(s)
+	if not (s and s.k == "objective" and s.q) or objectiveKind(s) ~= "loot" then return nil end
+	local m2 = plan and plan.mobs2
+	if type(m2) ~= "table" then return nil end
+	local id
+	for i = 1, #m2 - 3, 4 do
+		if m2[i + 1] == s.q and m2[i + 2] == 2 then
+			if id and id ~= m2[i] then return nil end
+			id = m2[i]
+		end
+	end
+	return id
+end
+stepIcon = function(s)
+	if not s then return nil end
+	if s.k ~= "objective" then return STEP_ICON[s.k] end
+	if s.startItem or s.farm then return LOOT_ICON end
+	local kind, icon = objectiveKind(s)
+	if kind == "use" then return icon and tostring(icon) or USE_ICON end
+	if kind == "loot" then return LOOT_ICON end
+	if kind == "kill" then return KILL_ICON end
+	if kind == "object" then return OBJECT_ICON end
+	return nil
+end
+
+-- way steps: where to, in the small gold line; the big line the quest or place (29.11.2026: "zum Zielgebiet von
+-- „X“" sounded odd). The planner writes "zur Abgabe von „X“", "zum Zielgebiet von „X“", "zu Flugmeister P",
+-- "zu Zeppelin P (Z)", "zu <NPC> (<Quest>)" - the NPC stands in the line under it anyway.
+travelText = function(n)
+	local q = n:match("^zur Abgabe von „(.-)“$")
+	if q then return "Laufen zur Abgabe", q end
+	q = n:match("^zum Zielgebiet von „(.-)“$")
+	if q then return "Laufen zum Questziel", q end
+	q = n:match("^zu Flugmeister (.+)$")
+	if q then return "Laufen zum Flugmeister", q end
+	q = n:match("^zu Zeppelin (.+)$")
+	if q then return "Laufen zum Zeppelin", q end
+	local who, quest = n:match("^zu (.-) %((.+)%)$")
+	if quest then return "Laufen zu " .. who, quest end
+	return "Laufen", (n:gsub("^zu[mr]? ", ""))
 end
 
 -- rating ---------------------------------------------------------------------------------------------------------
@@ -1399,7 +1550,7 @@ local function fillDungeon()
 			coins(math.floor(dRun.money / dRun.sec * 3600 / 100) * 100))
 	end
 	win.objs:SetText(table.concat(lines, "\n"))
-	win.next:SetText(steps and steps[G.idx] and ("|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12:0:-2|t danach: " .. stepLine(steps[G.idx])) or "")
+	win.next:SetText("")
 	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText("")
 	win.xp:SetText(xpLine())
 	win.foot:SetText("")
@@ -1419,6 +1570,7 @@ fill = function()
 		win.guideBtn:Hide()   -- the guide picker is not shown (/m4lg guides lists and picks them)
 	end
 	if win.rateBtn then win.rateBtn:SetShown(rateQuest() ~= nil and not dRun) end
+	if dRun or not (steps and steps[G.idx]) then showPortrait(nil) end   -- (else set with the NPC line below)
 	if fillDungeon() then return end
 	if not steps then
 		win.head:SetText("m4-levelguide")
@@ -1444,9 +1596,20 @@ fill = function()
 		win.arrow:Hide(); win.dist:SetText("")
 		return
 	end
-	win.head:SetText(KIND[s.k] or s.k)   -- the step number is in the debug window
 	-- no arrow character: the game font has none (it showed as a box)
-	win.name:SetText(s.k == "fly" and ((s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (s.n or "?"))
+	local qicon = stepIcon(s)
+	qicon = qicon and ("|T" .. qicon .. ":16:16:0:-1|t ") or ""
+	local head, name = KIND[s.k] or s.k, s.n or "?"   -- (the step number is in the debug window)
+	if s.k == "travel" then
+		head, name = travelText(name)
+		-- walking straight to an accept / turn-in: the gold ! / ? in the small line (29.11.2026); a walk to a flight
+		-- master / zeppelin keeps saying so (the NPC after the flight was named "Laufen zur Annahme")
+		local n_ = steps[G.idx + 1]
+		if n_ and n_.k == "accept" then head = "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:-1|t Laufen zur Annahme"
+		elseif n_ and n_.k == "turnin" then head = "|TInterface\\GossipFrame\\ActiveQuestIcon:13:13:0:-1|t Laufen zur Abgabe" end
+	end
+	win.head:SetText(head)
+	win.name:SetText(s.k == "fly" and (qicon .. (s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (qicon .. name))
 	-- the quest's own time (Recorder.lua: online while open, accept -> objectives done) where no NPC is shown
 	local qline = ""
 	if s.q and ns.QuestTime then
@@ -1456,23 +1619,28 @@ fill = function()
 				or ("Quest offen seit %s%s"):format(fmtTime(sec), sinceAccept and "" or " (Annahme vor der Messung)")
 		end
 	end
-	-- the NPC: this step's, or - on the way there - the one of the next accept / turn-in
-	local who = s.npc
-	if not who and (s.k == "travel" or s.k == "fly" or s.k == "hearth" or s.k == "learn") then
-		for j = G.idx + 1, math.min(#steps, G.idx + 4) do
-			local n_ = steps[j]
-			if n_.k == "accept" or n_.k == "turnin" then who = n_.npc break end
-			if n_.k ~= "travel" and n_.k ~= "fly" and n_.k ~= "hearth" and n_.k ~= "learn" then break end
+	-- the NPC: this step's, or - on a walk that leads straight to an accept / turn-in - that one. Not on the way to a
+	-- flight master or a flight: the NPC after the flight (with portrait) looked like the one walked to (29.11.2026)
+	local who, whoId = s.npc, s.nid
+	if not who and s.k == "travel" then
+		local n_ = steps[G.idx + 1]
+		if n_ and (n_.k == "accept" or n_.k == "turnin") then who, whoId = n_.npc, n_.nid end
+	end
+	-- a drop from one certain mob: that mob, with portrait ("Beute von X"; the name once the client knows it)
+	if not who then
+		local d = dropNpc(s)
+		if d then
+			local nm = ns.NpcName and ns.NpcName(d)
+			who, whoId = nm and ("Beute von " .. nm) or "Beute von …", d
 		end
 	end
 	win.who:SetText(who or "")
+	showPortrait(who and whoId)
 	win.npc:SetText(qline)
 	win.stamp:SetText(("Schritt %d / %d · Plan vom %s%s"):format(G.idx, #steps, planStamp(), plan.name and (" · " .. tostring(plan.name)) or ""))
 	win.objs:SetText(table.concat(objectiveLines(s), "\n"))
-	local nx = {}
-	-- an arrow texture in front (the game font has no arrow character)
-	for j = G.idx + 1, math.min(#steps, G.idx + 1) do nx[#nx + 1] = "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12:0:-2|t " .. stepLine(steps[j]) end
-	win.next:SetText(table.concat(nx, "\n"))
+	-- no next step any more (29.11.2026: "the next step confuses completely") - only the current one is shown
+	win.next:SetText("")
 	local ql = questLeft()
 	win.foot:SetText(ql and ("Quest noch ca. %s"):format(ql < 60 and "1 min" or fmtTime(ql)) or "")
 	win.timing:SetText("")   -- (in the footer now)
@@ -1660,6 +1828,13 @@ local function load()
 	for _, g in ipairs(guides) do if newestOf[g.kind or "level"] == g then keep[#keep + 1] = g end end
 	guides = keep
 	cleanText(guides)
+	-- the planner's "(unterwegs: ca. 1 Mobs um Stufe 55 mitnehmen (+250 XP, ca. 0 min))" on way steps is cut off and
+	-- confuses (29.11.2026): left out of the step names
+	for _, g in ipairs(guides) do
+		for _, s in ipairs(g.steps) do
+			if type(s.n) == "string" then s.n = s.n:gsub("%s*%(unterwegs:.*$", "") end
+		end
+	end
 	plan, steps = nil, nil
 	-- the newest guide (the plan just made on the website); a guide picked by hand (/m4lg guides <n>) holds only
 	-- until a newer one comes (28.11.2026: with the guide button gone the pick of 19:49 stuck and three newer plans

@@ -15,6 +15,20 @@ local function npcName(id)
 	if t and t ~= "" and t ~= RETRIEVING_DATA then return t end
 end
 
+-- one NPC's name for the step window (the dropping mob, 30.11.2026): the stored name, else asked now and kept;
+-- nil until the server answered (the window asks again on its next refresh)
+local _, ns = ...
+ns.NpcName = function(id)
+	id = tonumber(id)
+	if not id then return nil end
+	M4LevelGuideDB = M4LevelGuideDB or {}
+	M4LevelGuideDB.npcNames = M4LevelGuideDB.npcNames or {}
+	local db = M4LevelGuideDB.npcNames
+	if db[id] then return db[id] end
+	local ok, t = pcall(npcName, id)
+	if ok and t then db[id] = t; return t end
+end
+
 local KINDS = {
 	{ key = "questNames", ids = function() return M4LG_QUEST_IDS end, label = "Quests",
 	  get = function(id) local t = C_QuestLog.GetTitleForQuestID(id); if t and t ~= "" then return t end end,
