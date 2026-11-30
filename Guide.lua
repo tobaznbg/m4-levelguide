@@ -515,7 +515,58 @@ local function isStepNpc(s)
 	if id and nid then return id == nid end
 	return sameName(UnitName("npc"), s.npc) or atStep(s)
 end
+-- Pulled forward (30.11.2026: walked past Salfa, her accept came three steps later): a later accept / turn-in
+-- whose NPC stands within PULL_YD is shown as the current step while the player is there - also when the plan has
+-- it later. Done by the game's own events; reached in the plan later it is passed over (stateDone). Accepts only
+-- from the next PULL_AHEAD steps (the quest log), turn-ins from the whole plan once their objectives are done.
+local PULL_YD, PULL_AHEAD = 22, 30
+local pulled, noPull = nil, {}
+local function findPull()
+	if not (steps and G and steps[G.idx]) or dRun then return nil end
+	local pos = {}
+	local function near(t)
+		if not (t.m and t.x) then return false end
+		local p = pos[t.m]
+		if p == nil then
+			local px, py = playerOn(t.m)
+			p = px and { px, py } or false
+			pos[t.m] = p
+		end
+		if not p then return false end
+		local d = vec(t.m, p[1], p[2], t.x, t.y)
+		return d ~= nil and d <= PULL_YD
+	end
+	for j = G.idx + 1, #steps do
+		local t = steps[j]
+		if t.q and t.npc and not noPull[j] and not stateDone(t) then
+			if t.k == "accept" and j <= G.idx + PULL_AHEAD and not t.useItem and not inLog(t.q) and not flagged(t.q) then
+				if near(t) then return j end
+			elseif t.k == "turnin" and inLog(t.q) and objectivesDone(t.q) then
+				if near(t) then return j end
+			end
+		end
+	end
+	return nil
+end
+local function updatePull()
+	local j = findPull()
+	if j ~= pulled then
+		pulled = j
+		if refresh then refresh() end
+	end
+end
+
 local function onNpc(ev)
+	-- a pulled accept the NPC does not offer (a pre-quest still open): not pulled again here
+	local ps = pulled and steps and steps[pulled]
+	if ps and ps.k == "accept" and isStepNpc(ps) then
+		local ids, titles = offeredHere(ev)
+		if ids and not (ids[ps.q] or (ps.n and titles[ps.n:lower()])) then
+			noPull[pulled] = true
+			pulled = nil
+			if refresh then refresh() end
+		end
+	end
 	local s = steps and steps[G.idx]
 	if not (s and s.k == "accept" and isStepNpc(s)) then return end
 	local ids, titles = offeredHere(ev)
@@ -1108,11 +1159,12 @@ local function build()
 	pf:Hide()
 	win.portrait = pf
 
-	local acc, accText = 0, 0
+	local acc, accText, accPull = 0, 0, 0
 	local function tick(_, el)
-		acc, accText = acc + el, accText + el
+		acc, accText, accPull = acc + el, accText + el, accPull + el
 		if acc < 0.1 then return end
 		acc = 0
+		if accPull >= 0.5 then accPull = 0; updatePull() end
 		if accText >= 2 then
 			accText = 0
 			if steps and steps[G.idx] then
@@ -1130,7 +1182,7 @@ local function build()
 			end
 			refresh()
 		end
-		local s = steps and steps[G.idx]
+		local s = steps and ((pulled and steps[pulled]) or steps[G.idx])
 		-- a hearth step is done once the player stands at its inn, however he got there (hearthstone, Astral
 		-- Recall, a mage portal, on foot)
 		if s and s.k == "hearth" and s.m and s.x then
@@ -1705,7 +1757,7 @@ fill = function()
 		win.arrow:Hide(); win.dist:SetText("")
 		return
 	end
-	local s = steps[G.idx]
+	local s = (pulled and steps[pulled]) or steps[G.idx]
 	if not s then
 		win.head:SetText(("Schritt %d/%d"):format(#steps, #steps))
 		win.name:SetText(plan.kind == "dungeon" and ("Guide fertig – " .. tostring(plan.dungeon or "Dungeon") .. " kann kommen") or "Plan fertig")
@@ -1733,7 +1785,11 @@ fill = function()
 	end
 	-- leaving a quest's cave (caveMode "out"): only "Höhle verlassen" with its own symbol - no quest, NPC or
 	-- portrait (that mixed the next NPC into it); no arrow and distance either (tick)
-	local cave = caveMode() == "out"
+	local cave = not pulled and caveMode() == "out"
+	if pulled and s == steps[pulled] then
+		head = s.k == "accept" and "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:-1|t Gleich hier annehmen"
+			or "|TInterface\\GossipFrame\\ActiveQuestIcon:13:13:0:-1|t Gleich hier abgeben"
+	end
 	win.head:SetText(head)
 	win.name:SetText(s.k == "fly" and (qicon .. (s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (qicon .. name))
 	-- the quest's own time (Recorder.lua: online while open, accept -> objectives done) where no NPC is shown
