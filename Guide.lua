@@ -1168,6 +1168,7 @@ local function build()
 		local px, py
 		if m and x then px, py = playerOn(m) end
 		if not px then win.arrow:Hide(); win.dist:SetText(""); return end
+		if s.k == "travel" and ns.InCave and ns.InCave() then win.arrow:Hide(); win.dist:SetText(""); return end
 		-- a later waypoint already reached (a corner cut, a point passed wider than WAYPOINT_YD): the ones before it
 		-- count as done - the farthest one ahead within WAYPOINT_YD wins, the arrow never points back
 		local n = pathLen(s)
@@ -1696,6 +1697,8 @@ fill = function()
 		local n_ = steps[G.idx + 1]
 		if n_ and n_.k == "accept" then head = "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:-1|t Laufen zur Annahme"
 		elseif n_ and n_.k == "turnin" then head = "|TInterface\\GossipFrame\\ActiveQuestIcon:13:13:0:-1|t Laufen zur Abgabe" end
+		-- in a cave the route is the one outside: first out (ns.InCave, Core.lua; no arrow and distance, see tick)
+		if ns.InCave and ns.InCave() then head = "Höhle verlassen" end
 	end
 	win.head:SetText(head)
 	win.name:SetText(s.k == "fly" and (qicon .. (s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (qicon .. name))

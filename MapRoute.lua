@@ -390,12 +390,14 @@ local function placeMinimap()
 	local rotate = GetCVar("rotateMinimap") == "1"
 	local facing = rotate and (GetPlayerFacing() or 0) or 0
 	local zoom, indoor = Minimap:GetZoom() or 0, IsIndoors()
+	-- a walk while in a cave: no line and no symbol (ns.InCave, Core.lua)
+	local cave = miniColor == COLOR.travel and ns.InCave and ns.InCave() or false
 	local sp = ns.spots
 	local spOn = sp and sp.idx == miniSpotFor and #miniSpots > 0
 	local nVisited = 0
 	if spOn then for _ in pairs(sp.visited) do nVisited = nVisited + 1 end end
 	local placeKey = pc and ("%d:%.1f:%.1f:%.2f:%d:%s:%s:%d"):format(pc, px, py, facing, zoom, tostring(indoor),
-		tostring(spOn and sp.target), nVisited) or "none"
+		tostring(spOn and sp.target), nVisited) .. (cave and ":cave" or "") or "none"
 	if placeKey == lastPlace then return end
 	lastPlace = placeKey
 	miniUsed = 0
@@ -442,7 +444,7 @@ local function placeMinimap()
 		end
 	end
 	for k = spotsUsed + 1, #spotTex do spotTex[k]:Hide() end
-	if pc and Minimap:IsVisible() and (#miniPath > 0 or miniDest) then
+	if pc and Minimap:IsVisible() and (#miniPath > 0 or miniDest) and not cave then
 		local yards = (indoor and MINI_YARDS.indoor or MINI_YARDS.outdoor)[zoom] or 300
 		local r = Minimap:GetWidth() / 2
 		local perYard = r / (yards / 2)
