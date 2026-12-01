@@ -8,7 +8,7 @@
 --   w:SelectTab(key); w:Show(); w:Toggle(); w.frame
 --
 -- Building blocks for pages:
---   ns.NativeWindow.Split(page, { entries = { { header = "…" } | { name, icon, … } },
+--   ns.NativeWindow.Split(page, { entries = { { header = "…", meta = "…" } | { name, icon, … } },
 --       onSelect = function(entry, card) … end })  -> split = { list, card, SetEntries(entries) }
 --     left Blizzard's recipe list (search box, filter, category and recipe rows), right the recipe
 --     card (border and background of the profession window's form)
@@ -460,7 +460,18 @@ function NW.Split(page, opts)
       if data.header then
         factory("ProfessionsRecipeListCategoryTemplate", function(button)
           local text = rawget(button, "ButtonText") or rawget(button, "Label")
-          if type(text) == "table" then text:SetText(data.header) end
+          if type(text) == "table" then
+            text:SetText(data.header)
+            if text.SetWordWrap then text:SetWordWrap(false) end
+          end
+          -- data.meta: small grey text right in the header, left of the +/- (e.g. a section's levels and time)
+          if not button.m4Meta then
+            button.m4Meta = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            button.m4Meta:SetPoint("RIGHT", button, "RIGHT", -26, 0)
+            button.m4Meta:SetJustifyH("RIGHT")
+            button.m4Meta:SetTextColor(0.75, 0.75, 0.75)
+          end
+          button.m4Meta:SetText(data.meta or "")
           local rank = rawget(button, "RankBar") -- the profession's skill bar of a category
           if type(rank) == "table" and rank.Hide then rank:Hide() end
           -- a click folds the category in and out (state per header key), like the profession list

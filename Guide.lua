@@ -550,8 +550,28 @@ local function preDone(t)
 	end
 	return true
 end
+-- Without pre / preAny (01.12.2026: the plans carry none yet; Noggle Ficklespragg's "Noggles verlorener Ranzen" 8282
+-- showed as "Gleich hier annehmen" while "Noggles letzte Hoffnung" 8278 for Beetix next to him was still open): an
+-- accept is not pulled past an accept or turn-in the plan has before it, of another quest not yet turned in, at an
+-- NPC within CHAIN_YD of the accept's - that order is most likely the quest chain (01.12.2026: Chromie, "Tempus
+-- fugit" pulled while "Eine Frage der Zeit" before it was not done).
+local CHAIN_YD = 40
+local function chainFree(j, t)
+	if type(t.pre) == "table" or type(t.preAny) == "table" then return true end
+	for u = G.idx, j - 1 do
+		local v = steps[u]
+		if (v.k == "turnin" or v.k == "accept") and v.q and v.q ~= t.q and not flagged(v.q)
+			and v.m == t.m and v.x and t.x then
+			local d = vec(t.m, v.x, v.y, t.x, t.y)
+			if d and d <= CHAIN_YD then return false end
+		end
+	end
+	return true
+end
 local function findPull()
-	if not (steps and G and steps[G.idx]) or dRun then return nil end
+	-- gone back by hand (< or "Zu diesem Schritt"): that step is shown, nothing pulled over it (01.12.2026: set back
+	-- again and again, the guide kept showing "Tempus fugit" at Chromie)
+	if not (steps and G and steps[G.idx]) or dRun or hold then return nil end
 	local pos = {}
 	local function near(t, r)
 		if not (t.m and t.x) then return false end
@@ -569,7 +589,7 @@ local function findPull()
 		local t = steps[j]
 		if t.q and t.npc and not noPull[j] and not stateDone(t) then
 			if t.k == "accept" and j <= G.idx + PULL_AHEAD and not t.useItem and not inLog(t.q) and not flagged(t.q)
-				and preDone(t) then
+				and preDone(t) and chainFree(j, t) then
 				if near(t) then return j end
 			elseif t.k == "turnin" and inLog(t.q) and objectivesDone(t.q) then
 				if near(t, PULL_TURNIN_YD) then return j end

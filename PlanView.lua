@@ -42,7 +42,7 @@ end
 local function fmt(sec) return api() and api().fmtTime(sec or 0) or tostring(math.floor((sec or 0) / 60)) .. " min" end
 
 -- the list: a header where the zone changes (steps without a place stay under the last one), with the section's
--- planned levels and time ("Hyjal · Stufe 57–58 · 1 h 20 min")
+-- planned levels and time right in it ("Hyjal        St. 57–58 · 1 h 20 min")
 local function entries()
 	local steps, idx = state()
 	local out = {}
@@ -54,9 +54,9 @@ local function entries()
 		if not head then return end
 		local lv = (from and last and from ~= last and (from .. "–" .. last)) or (from and tostring(from)) or nil
 		local bits = {}
-		if lv then bits[#bits + 1] = "Stufe " .. lv end
+		if lv then bits[#bits + 1] = "St. " .. lv end
 		if secs >= 60 then bits[#bits + 1] = fmt(secs) end
-		if #bits > 0 then head.header = ("%s  |cffa0a0a0·  %s|r"):format(head.zone, table.concat(bits, "  ·  ")) end
+		head.meta = table.concat(bits, "  ·  ")
 	end
 	for i, s in ipairs(steps) do
 		local z = zoneOf(s) or zone or "Unterwegs"
@@ -64,7 +64,7 @@ local function entries()
 			close()
 			n = n + 1
 			zone = z
-			head, secs = { header = z, zone = z, key = "h" .. n }, 0
+			head, secs = { header = z, key = "h" .. n }, 0
 			from = lvlOf(i)
 			out[#out + 1] = head
 		end
@@ -92,7 +92,7 @@ local function buildCard(layer)
 	card.fig.SetWidth(300)
 	card.objHead = layer:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	card.objHead:SetPoint("TOPLEFT", card.fig.labels[#card.fig.labels], "BOTTOMLEFT", 0, -18)
-	card.objHead:SetText("Ziele:")
+	card.objHead:SetText("Ziele & Details:")
 	card.obj = layer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	card.obj:SetPoint("TOPLEFT", card.objHead, "BOTTOMLEFT", 0, -6)
 	card.obj:SetWidth(300)
@@ -106,13 +106,114 @@ end
 local KINDNAME = { grind = "Mobs töten", accept = "Annehmen", objective = "Ziele erledigen", turnin = "Abgeben",
 	travel = "Laufen", fly = "Fliegen", hearth = "Ruhestein", learn = "Flugpunkt lernen", abandon = "Quest abbrechen" }
 
-local function showStep(data, layer)
+-- the plan's extra in a step name: "Geheime Nachrichten (ca. 30 Kills: 10× Text (34 %))" -> name, "ca. 30 Kills: …"
+local function splitName(n)
+	if type(n) ~= "string" then return n, nil end
+	local a = n:find(" %(ca%. ") or n:find(" %(unterwegs")
+	if not a then return n, nil end
+	local rest = n:sub(a + 2)
+	if rest:sub(-1) == ")" then rest = rest:sub(1, -2) end
+	return n:sub(1, a - 1), rest
+end
+
+-- the quest's mobs from the plan (mobs2 = { npc, quest, kind, item, ... }; drops = { npc, quest, percent, corpses })
+local MOBKIND = { [1] = "töten", [2] = "Beute", [3] = "benutzen" }
+local MOB_MAX, TILE = 5, 64
+local function mobList(q)
+	local plan = ns.CurrentPlan and ns.CurrentPlan()
+	local m2, d = plan and plan.mobs2, plan and plan.drops
+	if not (q and type(m2) == "table") then return {} end
+	local pct = {}
+	if type(d) == "table" then
+		for i = 1, #d - 3, 4 do if d[i + 1] == q then pct[d[i]] = d[i + 2] end end
+	end
+	local list, seen = {}, {}
+	for i = 1, #m2 - 3, 4 do
+		local npc, kind = m2[i], m2[i + 2]
+		if m2[i + 1] == q and not seen[npc .. ":" .. kind] then
+			seen[npc .. ":" .. kind] = true
+			list[#list + 1] = { npc = npc, kind = kind, pct = kind == 2 and pct[npc] or nil }
+		end
+	end
+	-- best drop chance first, then kill mobs, then the rest
+	table.sort(list, function(a, b)
+		if (a.pct or -1) ~= (b.pct or -1) then return (a.pct or -1) > (b.pct or -1) end
+		if a.kind ~= b.kind then return a.kind < b.kind end
+		return a.npc < b.npc
+	end)
+	return list
+end
+
+-- a mob tile: the creature's model (like the guide's portrait, Guide.lua showPortrait), its name and what to do
+local function mobTile(layer, k)
+	card.tiles = card.tiles or {}
+	local t = card.tiles[k]
+	if t then return t end
+	t = CreateFrame("Frame", nil, layer)
+	t:SetSize(TILE + 8, TILE + 34)
+	local bg = t:CreateTexture(nil, "BACKGROUND")
+	bg:SetPoint("TOPLEFT", 4, 0)
+	bg:SetSize(TILE, TILE)
+	bg:SetColorTexture(0, 0, 0, 0.45)
+	t.model = CreateFrame("PlayerModel", nil, t)
+	t.model:SetAllPoints(bg)
+	t.name = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	t.name:SetPoint("TOP", bg, "BOTTOM", 0, -3)
+	t.name:SetWidth(TILE + 8)
+	t.name:SetHeight(22)
+	t.name:SetJustifyV("TOP")
+	t.name:SetMaxLines(2)
+	t.sub = t:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	t.sub:SetPoint("TOP", t.name, "BOTTOM", 0, -1)
+	t.sub:SetWidth(TILE + 8)
+	if k == 1 then
+		t:SetPoint("TOPLEFT", card.obj, "BOTTOMLEFT", -4, -8)
+	else
+		t:SetPoint("TOPLEFT", card.tiles[k - 1], "TOPRIGHT", 4, 0)
+	end
+	card.tiles[k] = t
+	return t
+end
+
+-- fills the tiles; true when a name or model is still missing (the server has not answered yet)
+local function showMobs(layer, list)
+	local missing = false
+	for k = 1, MOB_MAX do
+		local e = list[k]
+		local t = (e or (card.tiles and card.tiles[k])) and mobTile(layer, k)
+		if t then
+			t:SetShown(e and true or false)
+			if e then
+				local name = ns.NpcName and ns.NpcName(e.npc)
+				if not name then missing = true end
+				t.name:SetText(name or ("NPC " .. e.npc))
+				local more = (k == MOB_MAX and #list > MOB_MAX) and (" +" .. (#list - MOB_MAX)) or ""
+				t.sub:SetText((MOBKIND[e.kind] or "?") .. (e.pct and (" " .. e.pct .. " %") or "") .. more)
+				local m = t.model
+				local empty = not (m.GetModelFileID and m:GetModelFileID())
+				if t.npc ~= e.npc or empty then
+					t.npc = e.npc
+					if m.ClearModel then m:ClearModel() end
+					pcall(m.SetCreature, m, e.npc)
+					if m.SetPortraitZoom then m:SetPortraitZoom(0.4) end
+					if m.SetCamDistanceScale then m:SetCamDistanceScale(1.1) end
+					if not (m.GetModelFileID and m:GetModelFileID()) then missing = true end
+				end
+			end
+		end
+	end
+	return missing
+end
+
+local showStep
+showStep = function(data, layer)
 	if not card then buildCard(layer) end
 	local show = data and data.s
 	for _, r in ipairs({ card.Icon, card.Ring, card.Name, card.Sub, card.Head, card.objHead, card.obj, card.go }) do r:SetShown(show and true or false) end
 	for i = 1, #card.fig.values do card.fig.labels[i]:SetShown(show and true or false); card.fig.values[i]:SetShown(show and true or false) end
 	if card.fig.line then card.fig.line:SetShown(show and true or false) end
 	if not show then
+		if card.tiles then for _, t in ipairs(card.tiles) do t:Hide() end end
 		split.empty:SetText(data and data.header and data.header or "Kein Plan geladen")
 		split.empty:Show()
 		return
@@ -121,7 +222,8 @@ local function showStep(data, layer)
 	local s, i = data.s, data.i
 	local steps, idx = state()
 	card.Icon:SetTexture(ICON[s.k] or "Interface\\Icons\\INV_Misc_QuestionMark")
-	card.Name:SetText(api() and api().stepLine(s) or (s.n or ""))
+	local short, extra = splitName(s.n)
+	card.Name:SetText(api() and api().stepLine({ k = s.k, n = short, to = s.to }) or (short or ""))
 	card.Sub:SetText(("Schritt %d / %d%s"):format(i, steps and #steps or 0,
 		(i < idx and " · erledigt") or (i == idx and " · aktuell") or ""))
 	local until_ = 0
@@ -136,6 +238,24 @@ local function showStep(data, layer)
 	v[6]:SetText(pl and tostring(pl) or "–")
 	v[7]:SetText((i > idx and ("ca. " .. fmt(until_))) or (i == idx and "jetzt") or "erledigt")
 	local lines = api() and api().objectiveLines(s) or {}
+	if extra then
+		if #lines > 0 then lines[#lines + 1] = " " end
+		lines[#lines + 1] = "|cffffd100Plan:|r " .. extra
+	end
+	if s.kills and not (extra and extra:find("Kills")) then lines[#lines + 1] = ("|cffffd100Kills laut Plan:|r ca. %d"):format(s.kills) end
+	if s.xp then lines[#lines + 1] = ("|cffffd100XP:|r %d"):format(s.xp) end
+	local mobs = (s.k == "objective" or s.k == "grind") and mobList(s.q) or {}
+	if #mobs > 0 then
+		lines[#lines + 1] = " "
+		lines[#lines + 1] = "|cffffd100Mobs:|r"
+	end
+	-- names and models the client does not know yet: shown again a few times while the step stays selected
+	if showMobs(layer, mobs) then
+		data.tries = (data.tries or 0) + 1
+		if data.tries <= 5 then
+			C_Timer.After(1, function() if split.selected == data then ns.Safe(showStep, data, layer) end end)
+		end
+	end
 	card.objHead:SetShown(#lines > 0)
 	card.obj:SetText(table.concat(lines, "\n"))
 	card.go:SetEnabled(i ~= idx)
@@ -429,12 +549,11 @@ function PV.Refresh(toCurrent)
 	if not (win and win.frame:IsShown()) then return end
 	if split then
 		local list, active = entries()
-		-- all sections start folded, the current step's section open; when it moves on, the old one folds back
-		if active ~= openKey then
-			if openKey then split.collapsed[openKey] = nil end
-			if active then split.collapsed[active] = false end
-			openKey = active
-		end
+		-- all sections start folded, the current step's section open (again on opening and each step change);
+		-- when it moves on, the old one folds back
+		if active ~= openKey and openKey then split.collapsed[openKey] = nil end
+		if active and (toCurrent or active ~= openKey) then split.collapsed[active] = false end
+		openKey = active
 		split.SetEntries(list)
 		if toCurrent then
 			local _, idx = state()
