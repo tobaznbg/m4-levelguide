@@ -9,8 +9,19 @@ local PER_TICK, TICK, WAIT, PASSES = 8, 0.1, 8, 6
 local tip = CreateFrame("GameTooltip", "M4LGNameTip", nil, "GameTooltipTemplate")
 tip:SetOwner(WorldFrame, "ANCHOR_NONE")
 local function npcName(id)
+	local link = ("unit:Creature-0-0-0-0-%d-0000000000"):format(id)
+	-- the client's tooltip data without a frame, where it has it (02.12.2026: "Beute von …" stayed for a mob whose
+	-- model was there - the hidden tooltip below can lose its owner and then stays empty)
+	if C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+		local ok, data = pcall(C_TooltipInfo.GetHyperlink, link)
+		local line = ok and type(data) == "table" and data.lines and data.lines[1]
+		local t = line and line.leftText
+		if issecretvalue and issecretvalue(t) then t = nil end
+		if type(t) == "string" and t ~= "" and t ~= RETRIEVING_DATA then return t end
+	end
+	tip:SetOwner(WorldFrame, "ANCHOR_NONE")   -- each time: a hidden tooltip loses its owner
 	tip:ClearLines()
-	tip:SetHyperlink(("unit:Creature-0-0-0-0-%d-0000000000"):format(id))
+	tip:SetHyperlink(link)
 	local t = _G["M4LGNameTipTextLeft1"] and _G["M4LGNameTipTextLeft1"]:GetText()
 	if t and t ~= "" and t ~= RETRIEVING_DATA then return t end
 end
@@ -27,6 +38,20 @@ ns.NpcName = function(id)
 	if db[id] then return db[id] end
 	local ok, t = pcall(npcName, id)
 	if ok and t then db[id] = t; return t end
+	-- not known to the client yet (a mob never seen: "Beute von …", 02.12.2026): the name the plan brings along
+	-- (plan.npcNames = { id, "Name", id, "Name", ... } like mobs2, from the server) - not kept, the game's own name
+	-- replaces it once known
+	local plan = ns.CurrentPlan and ns.CurrentPlan()
+	local names = plan and plan.npcNames
+	if type(names) ~= "table" then return nil end
+	if plan.npcNameMap == nil or plan.npcNameMap.src ~= names then
+		local map = { src = names }
+		for i = 1, #names - 1, 2 do
+			if type(names[i]) == "number" and type(names[i + 1]) == "string" then map[names[i]] = names[i + 1] end
+		end
+		plan.npcNameMap = map
+	end
+	return plan.npcNameMap[id]
 end
 
 local KINDS = {

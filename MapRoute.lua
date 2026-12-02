@@ -105,7 +105,46 @@ local function quad(x1, y1, x2, y2, half, c, a)
 end
 
 -- a step's path as a line; points closer than `gap` canvas units are merged (the plan's paths are dense)
-local function polyline(path, half, c, a, gap)
+-- The current walk (gold) and later walks (silver) must not lie on top of each other (02.12.2026: "weiß und gelb
+-- dürfen nicht überlappen" - a later walk back along the same road covered the gold one). The gold pieces are kept
+-- as sample points in a grid (cell = the distance that counts as on top); a silver piece whose ends and middle all
+-- lie near gold is left out.
+local Overlap = {}
+Overlap.__index = Overlap
+local function newOverlap(tol) return setmetatable({ tol = tol, cells = {} }, Overlap) end
+function Overlap:add(x1, y1, x2, y2)
+	local tol = self.tol
+	local len = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+	local n = math.max(1, math.ceil(len / (tol * 0.5)))
+	for k = 0, n do
+		local x, y = x1 + (x2 - x1) * k / n, y1 + (y2 - y1) * k / n
+		local key = math.floor(x / tol) .. ":" .. math.floor(y / tol)
+		local c = self.cells[key]
+		if not c then c = {}; self.cells[key] = c end
+		c[#c + 1] = x; c[#c + 1] = y
+	end
+end
+function Overlap:near(x, y)
+	local tol = self.tol
+	local cx, cy = math.floor(x / tol), math.floor(y / tol)
+	for i = cx - 1, cx + 1 do
+		for j = cy - 1, cy + 1 do
+			local c = self.cells[i .. ":" .. j]
+			if c then
+				for k = 1, #c - 1, 2 do
+					if (c[k] - x) ^ 2 + (c[k + 1] - y) ^ 2 <= tol * tol then return true end
+				end
+			end
+		end
+	end
+	return false
+end
+function Overlap:covers(x1, y1, x2, y2)
+	return self:near(x1, y1) and self:near(x2, y2) and self:near((x1 + x2) / 2, (y1 + y2) / 2)
+end
+
+-- record: an Overlap to put the drawn pieces into; avoid: one whose pieces are not drawn over
+local function polyline(path, half, c, a, gap, record, avoid)
 	local m = path[1]
 	local px, py
 	for i = 2, #path - 1, 2 do
@@ -116,7 +155,8 @@ local function polyline(path, half, c, a, gap)
 			else
 				local dx, dy = x - px, y - py
 				if dx * dx + dy * dy >= gap * gap or i >= #path - 2 then
-					quad(px, py, x, y, half, c, a)
+					if not (avoid and avoid:covers(px, py, x, y)) then quad(px, py, x, y, half, c, a) end
+					if record then record:add(px, py, x, y) end
 					px, py = x, y
 				end
 			end
@@ -301,6 +341,7 @@ local function draw()
 		local gap = 5 / scale
 		local dotSize = 16 / scale
 		local groups = {}
+		local gold = newOverlap(6 / scale)
 		local last = math.min(#steps, idx + AHEAD)
 		for i = idx, last do
 			local s = steps[i]
@@ -310,7 +351,9 @@ local function draw()
 			if s.k == "travel" and not cur and c == COLOR.travel then c = LATER_WAY end
 			-- objective loops are not drawn: for kill and collect quests the game's own quest areas show better
 			-- where to go than one planned loop through them
-			if s.path and c and showLoop(s) then polyline(s.path, cur and half * 1.6 or half, c, a, gap) end
+			if s.path and c and showLoop(s) then
+				polyline(s.path, cur and half * 1.6 or half, c, a, gap, cur and gold or nil, (not cur) and gold or nil)
+			end
 			-- the current collecting step: each of its places, as on the minimap (30.11.2026: only the first of
 			-- four ponds was on the world map) - the next one large and gold, lately visited / used up ones grey
 			local spotsHere = cur and s.k == "objective" and s.t ~= "kill" and s.pts and s.pts[1]
@@ -413,6 +456,18 @@ local lastMiniKey, lastPlace
 -- Guide.lua) big and bright, lately visited ones grey; world points { cont, wx, wy, k }
 local miniSpots, miniSpotFor, spotTex = {}, nil, {}
 local SPOT, SPOT_NEXT = 6, 11
+
+-- the minimap's diameter in yards: the client's own view radius where it has one (C_Minimap.GetViewRadius - the
+-- table above does not fit every client / minimap: 02.12.2026 the way slid along with the minimap when walking),
+-- else the table by zoom
+local function miniYards(zoom, indoor)
+	local f = C_Minimap and C_Minimap.GetViewRadius
+	if f then
+		local ok, rad = pcall(f)
+		if ok and type(rad) == "number" and rad > 0 then return rad * 2 end
+	end
+	return (indoor and MINI_YARDS.indoor or MINI_YARDS.outdoor)[zoom] or 300
+end
 
 local function worldOf(m, x, y)
 	if not (C_Map.GetWorldPosFromMapPos and CreateVector2D) then return end
@@ -562,7 +617,7 @@ local function placeMinimap()
 	miniIcon:Hide()
 	local spotsUsed = 0
 	if pc and Minimap:IsVisible() and #miniSpots > 0 then
-		local yards = (indoor and MINI_YARDS.indoor or MINI_YARDS.outdoor)[zoom] or 300
+		local yards = miniYards(zoom, indoor)
 		local r = Minimap:GetWidth() / 2
 		local perYard = r / (yards / 2)
 		local cs, sn = math.cos(facing), math.sin(facing)
@@ -603,7 +658,7 @@ local function placeMinimap()
 	end
 	for k = spotsUsed + 1, #spotTex do spotTex[k]:Hide() end
 	if pc and Minimap:IsVisible() and (#miniPath > 0 or miniDest) and not cave then
-		local yards = (indoor and MINI_YARDS.indoor or MINI_YARDS.outdoor)[zoom] or 300
+		local yards = miniYards(zoom, indoor)
 		local r = Minimap:GetWidth() / 2
 		local perYard = r / (yards / 2)
 		local cs, sn = math.cos(facing), math.sin(facing)
@@ -658,6 +713,7 @@ local function minimapTick()
 	local d = M4LevelGuideDB.miniDiag
 	if not d then d = {}; M4LevelGuideDB.miniDiag = d end
 	d.points, d.pieces, d.dest, d.zoom = #miniPath, miniUsed, miniDest and miniDest[4] or nil, Minimap:GetZoom()
+	d.yards, d.width, d.scale = miniYards(Minimap:GetZoom() or 0, IsIndoors()), Minimap:GetWidth(), Minimap:GetEffectiveScale()
 	d.err = ns.mapRouteError and tostring(ns.mapRouteError) or nil
 end
 
@@ -748,9 +804,12 @@ end
 -- the addon's own step icons (media/icons, as in the step window, 29.11.2026): sword = kill, bag = loot; use = the icon
 -- of the item to use (plan's item, else QuestItem.lua), the flask when neither is known yet
 local MICONS = "Interface\\AddOns\\m4-levelguide\\media\\icons\\"
-local PLATE_ICON = { [1] = MICONS .. "kill", [2] = MICONS .. "loot", [3] = MICONS .. "use" }
-local PLATE_COORD = { [1] = { 0, 1, 0, 1 }, [2] = { 0, 1, 0, 1 }, [3] = { 0, 1, 0, 1 } }
-local RANK = { [3] = 1, [1] = 2, [2] = 3 }   -- one mob, several open quests: use before kill before loot
+-- 4: the mob drops the item a quest of the plan starts with (02.12.2026: "Geheimnisse bewachen", the necklace from
+-- the owlbeasts) - the game's yellow !, until the quest is in the log or done, or the item is in the bags
+local PLATE_ICON = { [1] = MICONS .. "kill", [2] = MICONS .. "loot", [3] = MICONS .. "use",
+	[4] = "Interface\\GossipFrame\\AvailableQuestIcon" }
+local PLATE_COORD = { [1] = { 0, 1, 0, 1 }, [2] = { 0, 1, 0, 1 }, [3] = { 0, 1, 0, 1 }, [4] = { 0, 1, 0, 1 } }
+local RANK = { [3] = 1, [1] = 2, [2] = 3, [4] = 4 }   -- one mob, several open quests: use before kill before loot
 local PLATE_SIZE, PLATE_X, PLATE_Y = 16, -17, -7   -- as Questie (nameplateX / nameplateY defaults)
 local plateMobs   -- npc id -> { { q, kind, item }, ... }
 local function isSecret(v) return issecretvalue ~= nil and v ~= nil and issecretvalue(v) end
@@ -774,6 +833,16 @@ local function mobsOfPlan()
 			t[#t + 1] = { list[i + 1], list[i + 2], item ~= 0 and item or nil }
 		end
 	end
+	-- the quests of the plan that start with an item (Guide.lua ns.StartItemOf): quest -> item
+	local starts = {}
+	local steps = ns.GuideState and ns.GuideState()
+	if steps and ns.StartItemOf then
+		for _, st in ipairs(steps) do
+			local it = st.k == "accept" and ns.StartItemOf(st)
+			if it then starts[st.q] = it end
+		end
+	end
+	plateMobs.starts = starts
 	return plateMobs
 end
 
@@ -809,7 +878,8 @@ end
 
 -- 1 / 2 / 3 when one of the mob's quests is in the log with its objective open (RANK decides); the quest and item
 local function plateKind(npc, mobName)
-	local list = mobsOfPlan()[npc]
+	local all = mobsOfPlan()
+	local list = all[npc]
 	if not list then return end
 	local best, bestQ, bestItem
 	for _, e in ipairs(list) do
@@ -818,7 +888,20 @@ local function plateKind(npc, mobName)
 			if not best or (RANK[kind] or 9) < (RANK[best] or 9) then best, bestQ, bestItem = kind, q, item end
 		end
 	end
-	return best, bestQ, bestItem
+	-- a quest of the plan that starts with an item this mob drops: not yet taken, the item not in the bags - alone
+	-- the ! is the symbol, next to another one it is shown as well (4th value; 02.12.2026: "! und Beutel")
+	local starts, start = all.starts or {}, nil
+	for _, e in ipairs(list) do
+		local q, kind, item = e[1], e[2], e[3]
+		if kind == 2 and item and starts[q] == item and not C_QuestLog.GetLogIndexForQuestID(q)
+			and not (C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(q)) then
+			local count = (C_Item and C_Item.GetItemCount) and C_Item.GetItemCount(item) or 0
+			if count == 0 then start = q break end
+		end
+	end
+	if best then return best, bestQ, bestItem, start end
+	-- the start item alone: the bag (loot it) with the ! above it (02.12.2026: "Beutel und drüber das !")
+	if start then return 2, start, starts[start], start end
 end
 
 -- drop chance of a quest item from a mob: from the plan (all players' loot records, plan.drops = { npc, quest,
@@ -879,13 +962,13 @@ local function updatePlate(unit)
 	plateDiag("forbidden", plate.IsForbidden and plate:IsForbidden() or false)
 	local g = UnitGUID(unit)
 	if isSecret(g) then plateDiag("last", "secret guid"); return end   -- in combat on this client: keep what is shown
-	local kind, kindQ, kindItem, npc
+	local kind, kindQ, kindItem, npc, start
 	if g then
 		local typ, _, _, _, _, id = strsplit("-", g)
 		npc = tonumber(id)
 		local nm = UnitName(unit)
 		if isSecret(nm) then nm = nil end
-		if typ == "Creature" and npc then kind, kindQ, kindItem = plateKind(npc, nm) end
+		if typ == "Creature" and npc then kind, kindQ, kindItem, start = plateKind(npc, nm) end
 		plateDiag("last", ("%s npc %s kind %s"):format(tostring(typ), tostring(id), tostring(kind)))
 		if kind then plateDiag("lastHit", ("npc %s kind %s"):format(tostring(id), tostring(kind))) end
 	else
@@ -907,6 +990,11 @@ local function updatePlate(unit)
 		holder.tex = holder:CreateTexture(nil, "ARTWORK")
 		holder.tex:ClearAllPoints()
 		holder.tex:SetAllPoints(holder)
+		-- the yellow ! of a quest starting item over the symbol, overlapping its upper half (02.12.2026)
+		holder.tex2 = holder:CreateTexture(nil, "OVERLAY")
+		holder.tex2:SetSize(PLATE_SIZE, PLATE_SIZE)
+		holder.tex2:SetPoint("CENTER", holder, "CENTER", 0, PLATE_SIZE * 0.45)
+		holder.tex2:SetTexture(PLATE_ICON[4])
 		-- the drop chance left of the bag
 		holder.txt = holder:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		holder.txt:SetPoint("RIGHT", holder, "LEFT", -1, 0)
@@ -930,6 +1018,7 @@ local function updatePlate(unit)
 	local pct, corpses, fromAll
 	if kind == 2 and ns.Setting and ns.Setting("plateChance") then pct, corpses, fromAll = dropChance(npc, kindQ, kindItem) end
 	-- white: from all players, grey: only from own loot so far
+	holder.tex2:SetShown(start and kind ~= 4 and true or false)
 	holder.txt:SetText(pct and ((fromAll and "|cffffffff" or "|cffb0b0b0") .. pct .. "%|r") or "")
 	holder:Show()
 	plateDiag("shown", ("visible %s at %s,%s tex %s"):format(tostring(holder:IsVisible()), tostring(holder:GetLeft()),

@@ -466,10 +466,15 @@ local function onLanded(_, to)
 	if not j then return end
 	local last = j
 	while steps[last + 1] and steps[last + 1].k == "fly" do last = last + 1 end
+	-- only a run one of whose hops goes where the player landed (02.12.2026: the landing at Blutgiftposten came
+	-- late, after the turn-in there - the next flight, to Everlook, was taken as flown); a name that matches
+	-- nothing leaves the guide where it is (followAhead still moves on when the player is elsewhere)
+	local hit
 	for k = j, last do
-		if sameName(steps[k].to, to) then last = k; break end
+		if sameName(steps[k].to, to) then hit = k; break end
 	end
-	setIndex(last + 1)
+	if to and not hit then return end
+	setIndex((hit or last) + 1)
 	advance()
 end
 local function onHearth()
@@ -555,8 +560,8 @@ end
 -- accept is not pulled past an accept or turn-in the plan has before it, of another quest not yet turned in, at an
 -- NPC within CHAIN_YD of the accept's - that order is most likely the quest chain (01.12.2026: Chromie, "Tempus
 -- fugit" pulled while "Eine Frage der Zeit" before it was not done).
-local CHAIN_YD = 40
 local function chainFree(j, t)
+	local CHAIN_YD = 40
 	if type(t.pre) == "table" or type(t.preAny) == "table" then return true end
 	for u = G.idx, j - 1 do
 		local v = steps[u]
@@ -1076,12 +1081,93 @@ end
 local function stepLine(s)
 	local t = KIND[s.k] or s.k
 	if s.k == "fly" and s.to then return t .. ": " .. s.to end
-	return t .. (s.n and (": " .. s.n) or "")
+	return t .. (s.n and (": " .. s.n:gsub("%s*%(startet mit einem Gegenstand%)", "")) or "")
+end
+
+-- the debug window: everything the plan brings for this step (02.12.2026), and the plan's mobs / drops of its quest
+do
+local RAW_ORDER = { "k", "q", "n", "npc", "nid", "m", "x", "y", "s", "lvl", "xp", "kills", "gathers", "t", "ni",
+	"pre", "preAny", "also", "to", "from", "useItem", "hint", "farm" }
+local MOB_KIND = { [1] = "töten", [2] = "Beute", [3] = "benutzen" }
+local function rawValue(v)
+	if type(v) == "number" then return (v % 1 == 0) and tostring(v) or ("%.4f"):format(v) end
+	if type(v) == "table" then
+		local out = {}
+		for i = 1, math.min(#v, 8) do out[#out + 1] = rawValue(v[i]) end
+		return "{ " .. table.concat(out, ", ") .. (#v > 8 and (", … (" .. #v .. ")") or "") .. " }"
+	end
+	return tostring(v)
+end
+local function rawLines(s)
+	local out, seen = {}, {}
+	local function add(k)
+		local v = s[k]
+		seen[k] = true
+		if v == nil then return end
+		if (k == "path" or k == "pts") and type(v) == "table" then
+			out[#out + 1] = ("%s: %d Punkte (Karte %s)"):format(k, math.floor((#v - 1) / 2), tostring(v[1]))
+		else
+			out[#out + 1] = k .. " = " .. rawValue(v)
+		end
+	end
+	for _, k in ipairs(RAW_ORDER) do add(k) end
+	add("path"); add("pts")
+	local rest = {}
+	for k in pairs(s) do if type(k) == "string" and not seen[k] then rest[#rest + 1] = k end end
+	table.sort(rest)
+	for _, k in ipairs(rest) do add(k) end
+	local q = s.q
+	local m2, d = plan and plan.mobs2, plan and plan.drops
+	if q and type(m2) == "table" then
+		for i = 1, #m2 - 3, 4 do
+			if m2[i + 1] == q then
+				local nm = ns.NpcName and ns.NpcName(m2[i])
+				out[#out + 1] = ("mobs2: %d %s · %s%s"):format(m2[i], nm or "?", MOB_KIND[m2[i + 2]] or tostring(m2[i + 2]),
+					(m2[i + 3] and m2[i + 3] ~= 0) and (" · item " .. m2[i + 3]) or "")
+			end
+		end
+	end
+	if q and type(d) == "table" then
+		for i = 1, #d - 3, 4 do
+			if d[i + 1] == q then out[#out + 1] = ("drops: %d · %s %% · %s Leichen"):format(d[i], tostring(d[i + 2]), tostring(d[i + 3])) end
+		end
+	end
+	return out
+end
+	ns.GuideRawLines = rawLines
+end
+
+do
+	-- the item an accept step starts with: the plan's startItem, else - an accept without an NPC - the item of the
+	-- quest's mobs2 drop entries (npc, quest, 2, item; 02.12.2026 the plan sends those, not startItem)
+	ns.StartItemOf = function(s)
+		if not (s and s.k == "accept" and s.q) then return nil end
+		if s.startItem then return tonumber(s.startItem) end
+		if s.npc or s.nid then return nil end
+		local m2 = plan and plan.mobs2
+		if type(m2) ~= "table" then return nil end
+		for i = 1, #m2 - 3, 4 do
+			if m2[i + 1] == s.q and m2[i + 2] == 2 and (m2[i + 3] or 0) > 0 then return m2[i + 3] end
+		end
+	end
 end
 
 local function objectiveLines(s)
 	local out = {}
-	if not s.q then return out end
+	-- a turn-in: the objectives are done; a quest with nothing to do but go back gives its log text as the only
+	-- objective ("Bringt die gefüllte Flasche ... zur Schattenpriesterin Vandis ..." under her name, 02.12.2026)
+	if not s.q or s.k == "turnin" then return out end
+	-- an accept that starts with an item: which one, looted (the who line says from whom)
+	local startId = ns.StartItemOf(s)
+	if startId and not inLog(s.q) then
+		local id = startId
+		local nm = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
+		if not nm and C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end   -- next refresh has it
+		nm = nm or s.startItemName or ("Gegenstand " .. id)
+		local icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)
+		out[#out + 1] = ("%s|cffffd100%s|r looten – startet die Quest"):format(icon and ("|T" .. icon .. ":16|t ") or "", nm)
+		return out
+	end
 	-- an item to be used on the mobs (QuestItem.lua): said first, the button sits right of the window
 	-- (not "a and b and f()": that keeps only f's first value, name and icon were lost)
 	local itemId, itemName, itemIcon
@@ -1111,7 +1197,7 @@ local function fontOr(name, fallback) return (rawget(_G, name) and name) or fall
 -- the next step right under the NPC (an arrow in front, no rule any more)
 local LAYOUT = { { "name", 4 }, { "who", 3 }, { "next", 4 }, { "objs", 6 }, { "npc", 4 }, { "hint", 6 } }
 -- the debug window under it (/m4lg debug): planned vs real time, the rest, XP/h, plan and guide
-local DLAYOUT = { { "timing", 0 }, { "rest", 2 }, { "xp", 2 }, { "stamp", 2 } }
+local DLAYOUT = { { "timing", 0 }, { "rest", 2 }, { "xp", 2 }, { "stamp", 2 }, { "raw", 6 } }
 relayout = function()
 	if not win then return end
 	local h, prev = 10 + math.max(win.head:GetStringHeight() or 12, win.dist:GetStringHeight() or 0), win.head
@@ -1240,6 +1326,7 @@ local function build()
 	win.rest = dfs("GameFontDisableSmall")
 	win.xp = dfs("GameFontDisableSmall")
 	win.stamp = dfs("GameFontDisableSmall")
+	win.raw = dfs("GameFontDisableSmall")
 
 	win.arrow = win:CreateTexture(nil, "OVERLAY")
 	win.arrow:SetSize(42, 42)
@@ -1649,7 +1736,10 @@ local function npcIdOf(unit)
 	return tonumber(g:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)"))
 end
 local function dropNpc(s)
-	if not (s and s.k == "objective" and s.q) or objectiveKind(s) ~= "loot" then return nil end
+	-- also an accept that starts with an item (plan field startItem, 02.12.2026: "Geheimnisse bewachen (startet mit
+	-- einem Gegenstand)" - with which one, from whom?): the mobs that drop it (mobs2 kind 2 of the quest)
+	local starts = ns.StartItemOf(s)
+	if not starts and (not (s and s.k == "objective" and s.q) or objectiveKind(s) ~= "loot") then return nil end
 	local m2 = plan and plan.mobs2
 	if type(m2) ~= "table" then return nil end
 	local ids, isDrop = {}, {}
@@ -1881,7 +1971,7 @@ local function fillLoot()
 	win.who:SetText(e.done and (e.winner and ((e.winnerShown or e.winner) .. " gewinnt") or "Alle passen") or "Würfeln läuft …")
 	win.objs:SetText(table.concat(lines, "\n"))
 	win.next:SetText(table.concat(older, "\n"))
-	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText("")
+	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText(""); win.raw:SetText("")
 	win.xp:SetText(xpLine())
 	win.foot:SetText(dRun and ("%s · %s XP"):format(dRun.name or "Dungeon", groupDigits(dRun.xp)) or "")
 	win.arrow:Hide(); win.dist:SetText("")
@@ -1910,7 +2000,7 @@ local function fillDungeon()
 	end
 	win.objs:SetText(table.concat(lines, "\n"))
 	win.next:SetText("")
-	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText("")
+	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText(""); win.raw:SetText("")
 	win.xp:SetText(xpLine())
 	win.foot:SetText("")
 	win.arrow:Hide(); win.dist:SetText("")
@@ -1936,7 +2026,7 @@ fill = function()
 		win.name:SetText("Kein Plan geladen")
 		win.npc:SetText('Auf der Website planen, Guide "Im Spiel aktivieren", dann /reload.')
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText(""); win.timing:SetText("")
-		win.who:SetText(""); win.stamp:SetText(""); win.foot:SetText("")
+		win.who:SetText(""); win.stamp:SetText(""); win.raw:SetText(""); win.foot:SetText("")
 		win.xp:SetText(xpLine())
 		win.arrow:Hide(); win.dist:SetText("")
 		return
@@ -1947,7 +2037,7 @@ fill = function()
 		win.name:SetText(plan.kind == "dungeon" and ("Guide fertig – " .. tostring(plan.dungeon or "Dungeon") .. " kann kommen") or "Plan fertig")
 		win.npc:SetText(goalText() .. "Plan vom " .. planStamp())
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText("")
-		win.who:SetText(""); win.stamp:SetText("")
+		win.who:SetText(""); win.stamp:SetText(""); win.raw:SetText("")
 		win.xp:SetText(xpLine())
 		local d = G.delta or 0
 		win.foot:SetText(math.abs(d) < 60 and "Plan: im Takt geschafft"
@@ -1979,6 +2069,8 @@ fill = function()
 			or "|TInterface\\GossipFrame\\ActiveQuestIcon:13:13:0:-1|t Gleich hier abgeben"
 	end
 	win.head:SetText(head)
+	-- the item line below says it (02.12.2026: "(startet mit einem Gegenstand) kann weg")
+	name = name:gsub("%s*%(startet mit einem Gegenstand%)", "")
 	win.name:SetText(s.k == "fly" and (qicon .. (s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (qicon .. name))
 	-- the quest's own time (Recorder.lua: online while open, accept -> objectives done) where no NPC is shown
 	local qline = ""
@@ -2020,14 +2112,16 @@ fill = function()
 	showPortrait(who and whoId)
 	win.npc:SetText(qline)
 	win.stamp:SetText(("Schritt %d / %d · Plan vom %s%s"):format(G.idx, #steps, planStamp(), plan.name and (" · " .. tostring(plan.name)) or ""))
+	win.raw:SetText(G.debug and ("|cffffd100Aus dem Plan (Schritt %d):|r" .. string.char(10)):format(shownIdx()) .. table.concat(ns.GuideRawLines(s), string.char(10)) or "")
 	local objLines = objectiveLines(s)
 	for _, l in ipairs(alsoLines(s)) do objLines[#objLines + 1] = l end
 	win.objs:SetText(table.concat(objLines, "\n"))
 	-- no next step any more (29.11.2026: "the next step confuses completely") - only the current one is shown
 	win.next:SetText("")
+	-- the quest's time left in the debug window (02.12.2026: not in the step window)
 	local ql = not cave and questLeft()
-	win.foot:SetText(ql and ("Quest noch ca. %s"):format(ql < 60 and "1 min" or fmtTime(ql)) or "")
-	win.timing:SetText("")   -- (in the footer now)
+	win.foot:SetText("")
+	win.timing:SetText(ql and ("Quest noch ca. %s"):format(ql < 60 and "1 min" or fmtTime(ql)) or "")
 	local rest = 0
 	for j = G.idx, #steps do rest = rest + (tonumber(steps[j].s) or 0) end
 	local pl = plannedLevel(G.idx)
