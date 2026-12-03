@@ -17,8 +17,8 @@ local SECTIONS = {
 		  tip = "Zeigt die Quests nach dem Plan geordnet (Jetzt, Abgabe bereit, Offen, Nicht im Plan, Gruppe & Dungeon) im Stil des Guide-Fensters und blendet Blizzards Zielverfolgung aus. Aus: Blizzards Liste kommt zurück." },
 		{ key = "navPortrait", default = true, label = "NPC-Bild in der Questliste",
 		  tip = "Zeigt im Jetzt-Eintrag der Questliste links ein kleines Bild des NPCs (Questgeber, Abgabe-NPC oder der Mob des Ziels)." },
-		{ key = "floatWindow", default = false, label = "Navi als eigenes schwebendes Fenster (alte Ansicht)",
-		  tip = "Zeigt den aktuellen Schritt wie früher in einem eigenen Fenster mit NPC-Porträt statt oben in der Questliste. Ist die eigene Questliste aus, kommt dieses Fenster immer." },
+		{ key = "navWindow", default = true, label = "Navi-Fenster über der Questliste",
+		  tip = "Zeigt den aktuellen Schritt im Navi-Fenster mit NPC-Porträt, angedockt über der Questliste (ist die eigene Questliste aus: frei verschiebbar). Aus: der Schritt steht als Jetzt-Eintrag in der Questliste." },
 	} },
 }
 local DEFAULT = {}

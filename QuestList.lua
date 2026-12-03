@@ -15,7 +15,7 @@
 -- Blizzard's objective tracker: what to do and the distance in the small top line, the quest, the NPC, the objectives
 -- indented, then dim the quest's time; rate and < > as small buttons. No frame of its own (the list's ground). Left
 -- of it the NPC's portrait (03.12.2026: "wo ist mein NPC-Bild hin?"), small, setting navPortrait. The
--- texts are the step window's (ns.GuideView, Guide.lua), which is hidden then unless the setting floatWindow is on.
+-- texts are the step window's (ns.GuideView, Guide.lua), which is hidden then unless the setting navWindow is on.
 local ADDON, ns = ...
 
 local W, MAX_H = 300, 480

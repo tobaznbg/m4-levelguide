@@ -2177,11 +2177,28 @@ end
 
 -- Where the step is shown (03.12.2026: "das Navi sauber nativ mit dem Questlog einbauen"): in the quest list under
 -- the minimap (QuestList.lua, as its "Jetzt" entry, from ns.GuideView); the floating window only with the setting
--- floatWindow, or when the quest list is off. G.shown is the guide being on; the window's texts are filled either way
+-- navWindow (default on, docked over the list), or when the quest list is off. G.shown is the guide being on; the window's texts are filled either way
 -- (the quest list reads them).
+-- 03.12.2026 (Tobias: "mach es so wie vorher, aber halt über dem Questlog"): the window again by default (setting
+-- navWindow), docked on top of the quest list - its bottom right on the list's top right, not movable then; free
+-- (its saved place) when the quest list is off
 local function floating()
 	if not ns.Setting then return true end
-	return ns.Setting("floatWindow") == true or ns.Setting("questList") == false
+	return ns.Setting("navWindow") ~= false or ns.Setting("questList") == false
+end
+G.dock = function()
+	if not win then return end
+	local ql = _G.M4LGQuestList
+	local docked = ql and ql:IsShown() and ns.Setting and ns.Setting("questList") ~= false
+	win:ClearAllPoints()
+	if docked then
+		win:SetPoint("BOTTOMRIGHT", ql, "TOPRIGHT", 0, 4)
+		win:SetMovable(false); win:RegisterForDrag()
+	else
+		local pt = G.point
+		if pt then win:SetPoint(pt[1], UIParent, pt[2], pt[3], pt[4]) else win:SetPoint("RIGHT", UIParent, "RIGHT", -80, -200) end
+		win:SetMovable(true); win:RegisterForDrag("LeftButton")
+	end
 end
 local function show(on)
 	G.shown = on
@@ -2189,6 +2206,7 @@ local function show(on)
 		if not win then build() end
 		win.driver:Show()
 		win:SetShown(floating())
+		if floating() then G.dock(); C_Timer.After(0.5, G.dock) end   -- (the quest list may be built a moment later)
 		refresh()
 	elseif win then
 		win.driver:Hide()
@@ -2198,7 +2216,7 @@ local function show(on)
 end
 if ns.On then
 	ns.On("settings", function(key)
-		if (key == "floatWindow" or key == "questList") and G and G.shown then show(true) end
+		if (key == "navWindow" or key == "questList") and G and G.shown then show(true) end
 	end)
 end
 
