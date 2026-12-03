@@ -1470,8 +1470,9 @@ local function build()
 			-- top right "5:19 / 8:02": flown / the whole flight (measured on this route before, else the plan's)
 			if flown then
 				win.dist:SetText(total and (clockTime(flown) .. " / " .. clockTime(total)) or clockTime(flown))
-				win.npc:SetText(total and ("noch ca. %s%s"):format(clockTime(math.max(0, total - flown)), known and "" or " (laut Plan)")
-					or (to and ("Flug nach " .. to) or ""))
+				-- (03.12.2026: the line "noch ca. … (laut Plan)" went - the clock top right says it; its changing text
+				-- made the window jump in the air)
+				win.npc:SetText("")
 			else
 				win.dist:SetText("")
 			end
