@@ -163,6 +163,19 @@ local function levelText(level)
 end
 
 -- frame -------------------------------------------------------------------------------------------------------------
+-- a click on a quest opens the game's quest log at it (03.12.2026: "wenn man aufs Quest drückt, sollte auch der
+-- Questlog aufgehen"): the classic log frame where the client has one, else the map's quest details
+local function openQuest(q)
+	if InCombatLockdown() then return end
+	local idx = (C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q)) or (GetQuestLogIndexByID and GetQuestLogIndexByID(q))
+	if QuestLogFrame and idx and idx > 0 then
+		if not QuestLogFrame:IsShown() then ShowUIPanel(QuestLogFrame) end
+		if QuestLog_SetSelection then pcall(QuestLog_SetSelection, idx) end
+		if QuestLog_Update then pcall(QuestLog_Update) end
+		return
+	end
+	if QuestMapFrame_OpenToQuestDetails then pcall(QuestMapFrame_OpenToQuestDetails, q) end
+end
 local frame, heads, rows = nil, {}, {}
 local refresh, nav
 
@@ -244,7 +257,7 @@ local function newRow(i)
 	end)
 	b:SetScript("OnClick", function(self)
 		local q = self.e and self.e.q
-		if q and QuestMapFrame_OpenToQuestDetails and not InCombatLockdown() then pcall(QuestMapFrame_OpenToQuestDetails, q) end
+		if q then openQuest(q) end
 	end)
 	-- the quest's item to use (30.11.2026: "I can't press the quest items any more" - Blizzard's tracker, which had
 	-- them, is hidden): a secure button over the row's icon; set up, moved, shown and hidden only out of combat
@@ -462,7 +475,7 @@ local function newNav()
 	n:SetScript("OnLeave", function() GameTooltip:Hide(); if not frame:IsMouseOver() then ground(0.35) end end)
 	n:SetScript("OnClick", function(self)
 		local q = self.q
-		if q and QuestMapFrame_OpenToQuestDetails and not InCombatLockdown() then pcall(QuestMapFrame_OpenToQuestDetails, q) end
+		if q then openQuest(q) end
 	end)
 	-- the distance follows every few frames; any other change of the step lays the list out again
 	local acc = 0
