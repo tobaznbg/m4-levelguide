@@ -2166,7 +2166,7 @@ fill = function()
 	win.name:SetText(s.k == "fly" and (qicon .. (s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (qicon .. ((s.q and ns.TrackerQuestTitle and ns.TrackerQuestTitle(s.q, name)) or name)))
 	-- the quest's own time (Recorder.lua: online while open, accept -> objectives done) where no NPC is shown
 	local qline = ""
-	if s.q and ns.QuestTime then
+	if false and s.q and ns.QuestTime then   -- (03.12.2026: "Quest offen seit … bitte weg")
 		local sec, done, sinceAccept = ns.QuestTime(s.q)
 		if sec then
 			qline = done and ("Quest erledigt in %s"):format(fmtTime(sec))
