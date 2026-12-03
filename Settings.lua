@@ -11,6 +11,8 @@ local SECTIONS = {
 		  tip = "Zeigt neben dem Beutel-Symbol über einem Mob, wie oft er das Quest-Item fallen lässt (in Prozent)." },
 		{ key = "caveNoRoute", default = true, label = "In Quest-Höhlen keine Wegführung",
 		  tip = "Liegt eine Quest in der Höhle oder kommst du gerade von einer, zeigt der Guide dort weder Linie noch Pfeil noch Entfernung - den Weg findest du selbst. Höhlen, durch die du nur durchläufst, werden normal geführt." },
+		{ key = "plateCombo", default = true, label = "Combopunkte über der Namensplakette des Ziels",
+		  tip = "Schurken und Druiden in Katzengestalt: die Combopunkte groß über der Namensplakette des Gegners, den du im Ziel hast." },
 	} },
 	{ title = "Questliste", options = {
 		{ key = "questList", default = true, label = "Eigene Questliste statt Blizzards Zielverfolgung",

@@ -2,7 +2,7 @@
 ## Title: m4-levelguide
 ## Notes: Leveling navigator: step guides from the companion (level and dungeon pre-quest guides, choose one), recorder, session for the planner website.
 ## Author: fynix
-## Version: 0.24.0
+## Version: 0.25.0
 ## SavedVariables: M4LevelGuideDB
 ## OptionalDeps: m4-levelguide_Data
 
@@ -25,5 +25,6 @@ PlanView.lua
 Settings.lua
 QuestList.lua
 Report.lua
+ComboPoints.lua
 Minimap.lua
 Names.lua

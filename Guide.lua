@@ -1349,6 +1349,8 @@ local function build()
 	win.name = fs(fontOr("ObjectiveTrackerLineFont", "GameFontNormal"))
 	do local c = rawget(_G, "OBJECTIVE_TRACKER_BLOCK_HEADER_COLOR"); if c then win.name:SetTextColor(c.r, c.g, c.b) else win.name:SetTextColor(1, 0.82, 0) end end
 	if win.name.SetMaxLines then win.name:SetMaxLines(2) end
+	-- a bit bigger than the tracker's lines (03.12.2026: "den Questtitel ... etwas größer, aber nur oben im Live-Tracker")
+	do local f, sz, fl = win.name:GetFont(); if f and sz then win.name:SetFont(f, sz + 2, fl or "") end end
 	-- the NPC the step is about: a tracker line right under the quest
 	win.who = fs(fontOr("ObjectiveTrackerLineFont", "GameFontHighlight"), false)
 	win.who:SetTextColor(0.8, 0.8, 0.8)

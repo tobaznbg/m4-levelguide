@@ -110,6 +110,32 @@ local function db()
 	d.fold = d.fold or {}
 	return d
 end
+-- the stack's place per character (03.12.2026: a new twink had it in the middle of the screen - the place was one for
+-- the account, in screen units, and the twink's UI scale differs); a character without one starts where Blizzard's
+-- tracker is (blizzPos, read before it is parked). The old account-wide place goes to the first character of level 20+.
+local blizzPos
+local function charKey()
+	if M4LG_CharKey then return M4LG_CharKey() end
+	local name, realm = UnitFullName("player")
+	return ((realm and realm ~= "") and realm or "?") .. "-" .. (name or "?")
+end
+local function getPoint()
+	local d = db()
+	d.points = d.points or {}
+	local k = charKey()
+	if not d.points[k] and d.point and (UnitLevel("player") or 0) >= 20 then
+		local p = d.point
+		if p[3] ~= "right" then p = { p[1] + 300, p[2], "right" } end   -- an old place: its left edge at 300 px
+		d.points[k] = p
+		d.point = nil
+	end
+	return d.points[k]
+end
+local function setPoint(p)
+	local d = db()
+	d.points = d.points or {}
+	d.points[charKey()] = p
+end
 local function folded(g)
 	local v = db().fold[g.key]
 	if v == nil then return g.folded and true or false end
@@ -260,6 +286,90 @@ local function openQuest(q)
 	end
 end
 ns.OpenQuest = openQuest   -- (the navi window's click too, Guide.lua)
+
+-- the right-click menu of a quest, as Blizzard's tracker has it: focus, open, share, link in chat, stop tracking,
+-- abandon (with the game's own confirmation). The modern menu (MenuUtil) where the client has it, else a dropdown.
+do
+	local function logIndex(q)
+		return (C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q)) or (GetQuestLogIndexByID and GetQuestLogIndexByID(q))
+	end
+	local function selectQuest(q)
+		if C_QuestLog.SetSelectedQuest then pcall(C_QuestLog.SetSelectedQuest, q) end
+		local idx = logIndex(q)
+		if idx and SelectQuestLogEntry then pcall(SelectQuestLogEntry, idx) end
+	end
+	local function title(q) return C_QuestLog.GetTitleForQuestID(q) or ("Quest " .. q) end
+	local function shareable(q)
+		if not IsInGroup or not IsInGroup() then return false end
+		if C_QuestLog.IsPushableQuest then return C_QuestLog.IsPushableQuest(q) and true or false end
+		if not (logIndex(q) and GetQuestLogPushable) then return false end
+		selectQuest(q)
+		return GetQuestLogPushable() and true or false
+	end
+	local function entries(q)
+		local list = {}
+		local focus = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID() == q
+		if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
+			list[#list + 1] = { focus and "Fokus entfernen" or "Fokus setzen", function()
+				pcall(C_SuperTrack.SetSuperTrackedQuestID, focus and 0 or q)   -- (the list follows SUPER_TRACKING_CHANGED)
+			end }
+		end
+		list[#list + 1] = { "Questdetails öffnen", function() openQuest(q) end }
+		list[#list + 1] = { "Quest teilen", function()
+			selectQuest(q)
+			if QuestLogPushQuest then QuestLogPushQuest() end
+		end, not shareable(q) }
+		list[#list + 1] = { "Im Chat verlinken", function()
+			local link = GetQuestLink and GetQuestLink(q)
+			if not link then local idx = logIndex(q); link = idx and GetQuestLink and GetQuestLink(idx) end
+			if link and ChatEdit_InsertLink then
+				if not ChatEdit_InsertLink(link) and ChatFrame_OpenChat then ChatFrame_OpenChat(link) end
+			end
+		end }
+		local watched = (C_QuestLog.GetQuestWatchType and C_QuestLog.GetQuestWatchType(q) ~= nil)
+			or (IsQuestWatched and logIndex(q) and IsQuestWatched(logIndex(q)))
+		if watched and (C_QuestLog.RemoveQuestWatch or RemoveQuestWatch) then
+			list[#list + 1] = { "Verfolgung beenden", function()
+				if C_QuestLog.RemoveQuestWatch then pcall(C_QuestLog.RemoveQuestWatch, q) else pcall(RemoveQuestWatch, logIndex(q)) end
+			end }
+		end
+		list[#list + 1] = { "|cffff4040Quest abbrechen|r", function()
+			selectQuest(q)
+			if C_QuestLog.SetAbandonQuest then C_QuestLog.SetAbandonQuest() elseif SetAbandonQuest then SetAbandonQuest() end
+			local name = (C_QuestLog.GetAbandonQuest and title(q)) or (GetAbandonQuestName and GetAbandonQuestName()) or title(q)
+			StaticPopup_Show("ABANDON_QUEST", name)
+		end }
+		return list
+	end
+	local dd
+	ns.QuestMenu = function(owner, q)
+		if InCombatLockdown() then return end
+		local list = entries(q)
+		if MenuUtil and MenuUtil.CreateContextMenu then
+			MenuUtil.CreateContextMenu(owner, function(_, root)
+				root:CreateTitle(title(q))
+				for _, e in ipairs(list) do
+					local b = root:CreateButton(e[1], e[2])
+					if e[3] and b.SetEnabled then b:SetEnabled(false) end
+				end
+			end)
+			return
+		end
+		if not (UIDropDownMenu_Initialize and ToggleDropDownMenu) then return end
+		dd = dd or CreateFrame("Frame", "M4LGQuestMenu", UIParent, "UIDropDownMenuTemplate")
+		UIDropDownMenu_Initialize(dd, function()
+			local info = UIDropDownMenu_CreateInfo()
+			info.text, info.isTitle, info.notCheckable = title(q), true, true
+			UIDropDownMenu_AddButton(info)
+			for _, e in ipairs(list) do
+				info = UIDropDownMenu_CreateInfo()
+				info.text, info.func, info.notCheckable, info.disabled = e[1], e[2], true, e[3]
+				UIDropDownMenu_AddButton(info)
+			end
+		end, "MENU")
+		ToggleDropDownMenu(1, nil, dd, "cursor", 0, 0)
+	end
+end
 local frame, heads, rows = nil, {}, {}
 -- the ground spans the list and, docked on it, the navi window (one ground, no seam between them)
 local function placeGround()
@@ -281,7 +391,7 @@ end
 local lastDocked
 local function stack()
 	if not frame then return end
-	local p = db().point
+	local p = getPoint() or blizzPos
 	local r, t = p and p[3] == "right" and p[1], p and p[3] == "right" and p[2]
 	local nav = _G.M4LGGuideFrame
 	local docked = (nav and nav:IsShown() and nav.docked) and true or false
@@ -328,7 +438,7 @@ ns.StackDragStop = function()
 	r:StopMovingOrSizing()
 	C_Timer.After(0.1, function() r.isMoving = nil end)   -- (the navi window's click after a drag is no click)
 	local x, y = r:GetRight(), r:GetTop()
-	if x and y then db().point = { x, y, "right" } end
+	if x and y then setPoint({ x, y, "right" }) end
 	stack()
 end
 local refresh, nav
@@ -474,6 +584,9 @@ local function newRow(i)
 		local q = self.e and self.e.q
 		if not q then return end
 		local poiHit = self.poi and self.poi:IsMouseOver()
+		-- right: the tracker's menu (03.12.2026: "genau wie im Original-Tracker mit Rechtsklick teilen und die anderen
+		-- Optionen")
+		if button == "RightButton" and not poiHit and ns.QuestMenu then ns.QuestMenu(self, q); return end
 		if (button == "RightButton" or poiHit) and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
 			local cur = C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
 			pcall(C_SuperTrack.SetSuperTrackedQuestID, cur == q and 0 or q)
@@ -1014,8 +1127,6 @@ local function build()
 	frame:SetFrameStrata("LOW")
 	frame:SetClampedToScreen(true)
 	frame:SetMovable(true)
-	local p = db().point
-	if p and p[3] ~= "right" then db().point = { p[1] + 300, p[2], "right" } end   -- an old place: its left edge at 300 px
 	stack()
 	-- the header bar: the tracker's "All Objectives" bar with "Quests 18/40" and the red collapse-all button
 	local top = CreateFrame("Frame", nil, frame)
@@ -1121,12 +1232,37 @@ end
 local parking = CreateFrame("Frame")
 parking:Hide()
 local blizzParent
+-- the legacy trackers too (03.12.2026: "schalten wir den Legacy-Questtracker nicht ab?" - the old QuestWatchFrame
+-- still showed the watched quests): parked the same way, back on their own parent when the list is off
+local LEGACY, legacyParent = { "QuestWatchFrame", "WatchFrame" }, {}
+local function legacy()
+	for _, name in ipairs(LEGACY) do
+		local w = rawget(_G, name)
+		if type(w) == "table" and w.GetParent then
+			if enabled() then
+				if w:GetParent() ~= parking then legacyParent[name] = legacyParent[name] or w:GetParent(); w:SetParent(parking) end
+			elseif w:GetParent() == parking then
+				w:SetParent(legacyParent[name] or UIParent)
+				w:Show()
+			end
+		end
+	end
+end
 local function blizzard()
+	if InCombatLockdown() then parking:RegisterEvent("PLAYER_REGEN_ENABLED"); return end
+	legacy()
 	local t = rawget(_G, "ObjectiveTrackerFrame")
 	if not t then return end
-	if InCombatLockdown() then parking:RegisterEvent("PLAYER_REGEN_ENABLED"); return end
 	if enabled() then
-		if t:GetParent() ~= parking then blizzParent = blizzParent or t:GetParent(); t:SetParent(parking) end
+		if t:GetParent() ~= parking then
+			-- where the tracker stands (its top right, in UIParent's units): the list's first place
+			if not blizzPos and t:GetRight() and t:GetTop() then
+				local k = (t:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+				blizzPos = { t:GetRight() * k, t:GetTop() * k, "right" }
+			end
+			blizzParent = blizzParent or t:GetParent(); t:SetParent(parking)
+			if frame and blizzPos and not getPoint() then stack() end
+		end
 	elseif t:GetParent() == parking then
 		t:SetParent(blizzParent or UIParent)
 		t:Show()
@@ -1159,5 +1295,84 @@ if ns.On then
 	ns.On("settings", function(key)
 		if key == "questList" then blizzard(); later() end
 		if key == "navPortrait" then later() end
+	end)
+end
+
+-- the quest window's title says whether this is the guide's quest (03.12.2026: "können wir oben im Questtitel optisch
+-- darstellen, dass es die richtige Quest ist? ich muss immer rüber schauen"): a sign right of the title - a green
+-- check when it is the current step's quest (accept in the details, turn-in at progress / reward), a waiting sign
+-- when the plan takes / turns it in later, a red cross when the plan does not have it here
+do
+	local KIND = { QUEST_DETAIL = "accept", QUEST_PROGRESS = "turnin", QUEST_COMPLETE = "turnin" }
+	local TEX = { now = "Interface/RaidFrame/ReadyCheck-Ready", later = "Interface/Icons/INV_Misc_PocketWatch_01",   -- a clock (03.12.2026: "statt dem Fragezeichen eine Uhr")
+		no = "Interface/RaidFrame/ReadyCheck-NotReady" }
+	local TIP = { now = "Guide: genau diese Quest", later = "Guide: kommt später im Plan", no = "Guide: nicht im Plan" }
+	local orig = {}
+	local badge
+	local function statusOf(q, kind)
+		local steps, idx
+		if ns.GuideState then steps, idx = ns.GuideState() end
+		if not (steps and idx) then return nil end
+		-- the current step, or the next steps up to the next quest step of another kind of work (walks in between)
+		for j = idx, math.min(#steps, idx + 3) do
+			local s = steps[j]
+			if s and s.q == q and s.k == kind then return "now" end
+			if s and s.q and s.k ~= "travel" and j > idx then break end
+		end
+		for j = idx + 1, #steps do
+			local s = steps[j]
+			if s.q == q and s.k == kind then return "later", j end
+		end
+		return "no"
+	end
+	local function titleOf(ev)
+		if ev == "QUEST_PROGRESS" then return rawget(_G, "QuestProgressTitleText") end
+		return rawget(_G, "QuestInfoTitleHeader")
+	end
+	local function mark(ev)
+		local title = titleOf(ev)
+		if not title then return end
+		if not orig[title] then orig[title] = { title:GetTextColor() } end
+		local q = GetQuestID and GetQuestID()
+		local st = q and q ~= 0 and statusOf(q, KIND[ev])
+		if not badge then
+			badge = CreateFrame("Frame", nil, UIParent)
+			badge:SetSize(20, 20)
+			badge.tex = badge:CreateTexture(nil, "OVERLAY")
+			badge.tex:SetAllPoints()
+			badge:SetScript("OnEnter", function(self)
+				if not self.tip then return end
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:AddLine(self.tip, 1, 1, 1)
+				GameTooltip:Show()
+			end)
+			badge:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		end
+		local c = orig[title]   -- (03.12.2026: "das Grün ist super hässlich" - the title keeps its colour, only the sign says it)
+		title:SetTextColor(c[1], c[2], c[3])
+		if not st then badge:Hide(); return end
+		badge:SetParent(title:GetParent())
+		badge:SetFrameStrata("HIGH")
+		badge:ClearAllPoints()
+		-- right of the title's text (its first line)
+		local w = math.min(title:GetStringWidth() or 0, title:GetWidth() or 0)
+		badge:SetPoint("LEFT", title, "TOPLEFT", w + 4, -8)
+		badge.tex:SetTexture(TEX[st])
+		if st == "later" then badge.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92) else badge.tex:SetTexCoord(0, 1, 0, 1) end   -- (the icon without its frame)
+		badge.tip = TIP[st]
+		badge:Show()
+	end
+	local f = CreateFrame("Frame")
+	for ev in pairs(KIND) do f:RegisterEvent(ev) end
+	f:RegisterEvent("QUEST_FINISHED")
+	f:SetScript("OnEvent", function(_, ev)
+		if ev == "QUEST_FINISHED" then
+			-- (the title fontstring is shared with the quest log's details: its own colour back)
+			if badge then badge:Hide() end
+			for t, c in pairs(orig) do t:SetTextColor(c[1], c[2], c[3]) end
+			return
+		end
+		-- after Blizzard filled the window
+		C_Timer.After(0, function() ns.Safe(mark, ev) end)
 	end)
 end
