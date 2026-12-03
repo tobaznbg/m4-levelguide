@@ -15,6 +15,8 @@ local SECTIONS = {
 	{ title = "Questliste", options = {
 		{ key = "questList", default = true, label = "Eigene Questliste statt Blizzards Zielverfolgung",
 		  tip = "Zeigt die Quests nach dem Plan geordnet (Jetzt, Abgabe bereit, Offen, Nicht im Plan, Gruppe & Dungeon) im Stil des Guide-Fensters und blendet Blizzards Zielverfolgung aus. Aus: Blizzards Liste kommt zurück." },
+		{ key = "floatWindow", default = false, label = "Navi als eigenes schwebendes Fenster (alte Ansicht)",
+		  tip = "Zeigt den aktuellen Schritt wie früher in einem eigenen Fenster mit NPC-Porträt statt oben in der Questliste. Ist die eigene Questliste aus, kommt dieses Fenster immer." },
 	} },
 }
 local DEFAULT = {}

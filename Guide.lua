@@ -1243,7 +1243,7 @@ relayout = function()
 	-- the debug window
 	local dbg = win.dbg
 	if not dbg then return end
-	dbg:SetShown((G.debug and win:IsShown()) and true or false)
+	dbg:SetShown((G.debug and G.shown) and true or false)
 	if not G.debug then return end
 	local dh, dprev = 8, nil
 	for _, e in ipairs(DLAYOUT) do
@@ -1335,7 +1335,7 @@ local function build()
 	if dp then dbg:SetPoint(dp[1], UIParent, dp[2], dp[3], dp[4])
 	else dbg:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", win:GetLeft() or 400, (win:GetBottom() or 300) - 3) end
 	dbg:Hide()
-	win:HookScript("OnHide", function() dbg:Hide() end)
+	win:HookScript("OnHide", function() if relayout then relayout() end end)
 	win:HookScript("OnShow", function() if relayout then relayout() end end)
 	win.dbg = dbg
 	local function dfs(font)
@@ -1359,7 +1359,7 @@ local function build()
 
 	local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
 	close:SetPoint("TOPRIGHT", 3, 3); close:SetScale(0.7)
-	close:SetScript("OnClick", function() G.shown = false; win:Hide() end)
+	close:SetScript("OnClick", function() G.shown = false; win:Hide(); win.driver:Hide() end)
 	-- back / on: the spellbook's page arrows, small, bottom right
 	local function arrowBtn(dir, x, fn)
 		local b = CreateFrame("Button", nil, win)
@@ -1595,7 +1595,11 @@ local function build()
 		elseif d and pathLen(s) > 0 and wp <= pathLen(s) and s.k ~= "objective" then togo = d + pathRest(s, wp) end
 		win.dist:SetText(togo and fmtDist(togo) or "")
 	end
-	win:SetScript("OnUpdate", function(self, el) ns.Time("guide:update", tick, self, el) end)
+	-- the step logic runs on a frame of its own (03.12.2026: the step is shown in the quest list, QuestList.lua -
+	-- the floating window is hidden then, and a hidden frame gets no OnUpdate)
+	win.driver = CreateFrame("Frame")
+	win.driver:SetScript("OnUpdate", function(self, el) ns.Time("guide:update", tick, self, el) end)
+	win.driver:Hide()
 end
 
 -- "27.11. 17:52" from plan.createdAt ("YYYY-MM-DD HH:MM:SS", local time of the planner website)
@@ -1864,7 +1868,7 @@ rateMenu = function(anchor)
 	local q, qn = rateQuest()
 	if not q then return end
 	if not rmenu then
-		rmenu = CreateFrame("Frame", nil, win, "BackdropTemplate")
+		rmenu = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
 		rmenu:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
 			edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
 		rmenu:SetBackdropColor(0, 0, 0, 0.95)
@@ -2171,14 +2175,31 @@ fill = function()
 	end
 end
 
+-- Where the step is shown (03.12.2026: "das Navi sauber nativ mit dem Questlog einbauen"): in the quest list under
+-- the minimap (QuestList.lua, as its "Jetzt" entry, from ns.GuideView); the floating window only with the setting
+-- floatWindow, or when the quest list is off. G.shown is the guide being on; the window's texts are filled either way
+-- (the quest list reads them).
+local function floating()
+	if not ns.Setting then return true end
+	return ns.Setting("floatWindow") == true or ns.Setting("questList") == false
+end
 local function show(on)
 	G.shown = on
 	if on then
 		if not win then build() end
-		win:Show(); refresh()
+		win.driver:Show()
+		win:SetShown(floating())
+		refresh()
 	elseif win then
+		win.driver:Hide()
 		win:Hide()
 	end
+	if ns.Fire then ns.Fire("guideview") end
+end
+if ns.On then
+	ns.On("settings", function(key)
+		if (key == "floatWindow" or key == "questList") and G and G.shown then show(true) end
+	end)
 end
 
 -- guides -------------------------------------------------------------------------------------------------------
@@ -2267,7 +2288,7 @@ toggleMenu = function()
 	if menu and menu:IsShown() then menu:Hide(); return end
 	if not win or #guides == 0 then return end
 	if not menu then
-		menu = CreateFrame("Frame", nil, win, "BackdropTemplate")
+		menu = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
 		menu:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
 			edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
 		menu:SetBackdropColor(0, 0, 0, 0.95)
@@ -2276,7 +2297,12 @@ toggleMenu = function()
 		menu.rows = {}
 	end
 	menu:ClearAllPoints()
-	menu:SetPoint("BOTTOMLEFT", win.guideBtn, "TOPLEFT", -4, 2)
+	local ql = _G.M4LGQuestList
+	if not win:IsShown() and ql and ql:IsShown() then
+		menu:SetPoint("TOPRIGHT", ql, "TOPLEFT", -4, 0)
+	else
+		menu:SetPoint("BOTTOMLEFT", win.guideBtn, "TOPLEFT", -4, 2)
+	end
 	for i, g in ipairs(guides) do
 		local r = menu.rows[i]
 		if not r then
@@ -2379,7 +2405,7 @@ local function load()
 	if not dungeonTicker then
 		dungeonTicker = C_Timer.NewTicker(2, function()
 			pcall(dungeonCheck)
-			if dRun and win and win:IsShown() and refresh then pcall(refresh) end
+			if dRun and win and G.shown and refresh then pcall(refresh) end
 		end)
 		pcall(dungeonCheck)
 	end
@@ -2423,7 +2449,7 @@ local function onEvent(_, ev, a, b)
 	elseif ev == "PLAYER_TARGET_CHANGED" then
 		pcall(onUnitSeen, "target")
 		-- a drop of several mobs: the targeted one becomes the face (dropNpc)
-		if dropMany and refresh and win and win:IsShown() then refresh() end
+		if dropMany and refresh and win and G.shown then refresh() end
 	elseif ev == "ZONE_CHANGED_NEW_AREA" then
 		if steps and G then C_Timer.After(1, function() pcall(followAhead) end) end
 	elseif ev == "UPDATE_MOUSEOVER_UNIT" then
@@ -2437,8 +2463,29 @@ if ns.On then
 	ns.On("landed", function(from, to) if steps then onLanded(from, to) end end)
 	ns.On("hearth", function() if steps then onHearth() end end)
 	ns.On("taximap", function() if steps then onTaxiMap() end end)
-	ns.On("lootroll", function() if dRun and win and win:IsShown() and refresh then refresh() end end)
+	ns.On("lootroll", function() if dRun and win and G and G.shown and refresh then refresh() end end)
 end
+
+-- for the quest list (QuestList.lua): the step as the window shows it - its texts (with the game's colour codes and
+-- icons), the quest, whether it can be rated; nil while the guide is off or shows its floating window. ns.GuideNav: the window's buttons.
+ns.GuideView = function()
+	-- (the floating window shown: the step is there, the list keeps its quest row)
+	if not (win and G and G.shown) or win:IsShown() then return nil end
+	local s = steps and steps[shownIdx()]
+	return {
+		head = win.head:GetText() or "", name = win.name:GetText() or "", who = win.who:GetText() or "",
+		objs = win.objs:GetText() or "", npc = win.npc:GetText() or "", hint = win.hint:GetText() or "",
+		dist = win.dist:GetText() or "", rate = (win.rateBtn and win.rateBtn:IsShown()) and true or false,
+		q = s and s.q, stepping = steps ~= nil and not dRun,
+	}
+end
+-- just the distance (read every few frames by the quest list)
+ns.GuideDist = function() return win and win.dist:GetText() or "" end
+ns.GuideNav = {
+	next = function() if steps then setIndex(G.idx + 1, "skip") end end,
+	prev = function() if steps then setIndex(G.idx - 1, "back") end end,
+	rate = function(anchor) rateMenu(anchor) end,
+}
 
 -- for the map route (MapRoute.lua): the plan's steps and the current step
 ns.GuideState = function() return steps, G and shownIdx(), plan and plan.id end

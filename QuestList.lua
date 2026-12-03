@@ -10,6 +10,11 @@
 -- Each row: our step icon (? when finished, the quest item's icon, else sword / bag / cog), the level in the game's
 -- difficulty colour, the title, the progress right. Hover: all objectives and the plan step; click: the quest's
 -- details on the world map. A click on a group's heading folds it (kept in M4LevelGuideDB.questList.fold).
+-- The guide's step (03.12.2026: "das Navi-Overlay sauber nativ mit dem Questlog einbauen ... direkt an den Quests unter
+-- der Minimap"): while the guide is on, "Jetzt" holds the step itself instead of its quest row - like a block of
+-- Blizzard's objective tracker: what to do and the distance in the small top line, the quest, the NPC, the objectives
+-- indented, then dim the quest's time; rate and < > as small buttons. No frame of its own (the list's ground). The
+-- texts are the step window's (ns.GuideView, Guide.lua), which is hidden then unless the setting floatWindow is on.
 local ADDON, ns = ...
 
 local W, MAX_H = 300, 480
@@ -158,7 +163,7 @@ end
 
 -- frame -------------------------------------------------------------------------------------------------------------
 local frame, heads, rows = nil, {}, {}
-local refresh
+local refresh, nav
 
 local function ground(a) frame:SetBackdropColor(0, 0, 0, a) end
 
@@ -357,6 +362,159 @@ local function fillRow(b, e, g, textOnly)
 	return h
 end
 
+-- the step block ----------------------------------------------------------------------------------------------------
+local NAV_ORDER = { { "head", 0 }, { "name", 3 }, { "who", 2 }, { "objs", 4 }, { "npc", 4 }, { "hint", 3 } }
+local function navButton(parent, w, h)
+	local b = CreateFrame("Button", nil, parent)
+	b:SetSize(w, h)
+	return b
+end
+local function newNav()
+	local n = CreateFrame("Button", nil, frame.content)
+	n:SetWidth(W - 16)
+	n:RegisterForClicks("LeftButtonUp")
+	local function fs(font, indent, wrap)
+		local t = n:CreateFontString(nil, "OVERLAY", font)
+		t:SetJustifyH("LEFT"); t:SetWidth(W - 16 - (indent or 0)); t:SetWordWrap(wrap ~= false)
+		t.indent = indent or 0
+		return t
+	end
+	-- top line: what to do (gold, small) and the way still to go (white, right)
+	n.dist = n:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	n.dist:SetPoint("TOPRIGHT", 0, 0); n.dist:SetJustifyH("RIGHT")
+	n.head = fs("GameFontNormalSmall", 0, false)
+	n.head:SetPoint("RIGHT", n.dist, "LEFT", -6, 0)
+	-- the quest: like the tracker's quest titles
+	n.name = fs("GameFontNormal", 0)
+	if n.name.SetMaxLines then n.name:SetMaxLines(2) end
+	n.who = fs("GameFontHighlightSmall", 0, false)
+	n.who:SetTextColor(0.8, 0.8, 0.8)
+	n.objs = fs("GameFontHighlightSmall", 10)
+	if n.objs.SetSpacing then n.objs:SetSpacing(2) end
+	n.npc = fs("GameFontDisableSmall", 0, false)
+	n.npc:SetWidth(W - 16 - 96)
+	n.hint = fs("GameFontRedSmall", 0)
+	-- bottom right: rate, back, on (dim until the mouse is on them)
+	local function arrow(dir, fn)
+		local b = navButton(n, 16, 16)
+		b:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. dir .. "Page-Up")
+		b:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. dir .. "Page-Down")
+		b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+		b:SetAlpha(0.6)
+		b:SetScript("OnEnter", function(self)
+			self:SetAlpha(1)
+			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+			GameTooltip:AddLine(dir == "Next" and "Schritt überspringen" or "Einen Schritt zurück", 1, 1, 1)
+			GameTooltip:Show()
+		end)
+		b:SetScript("OnLeave", function(self) self:SetAlpha(0.6); GameTooltip:Hide() end)
+		b:SetScript("OnClick", fn)
+		return b
+	end
+	n.nextBtn = arrow("Next", function() if ns.GuideNav then ns.GuideNav.next() end end)
+	n.prevBtn = arrow("Prev", function() if ns.GuideNav then ns.GuideNav.prev() end end)
+	n.rateBtn = navButton(n, 50, 14)
+	local rt = n.rateBtn:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	rt:SetPoint("RIGHT"); rt:SetText("Bewerten")
+	n.rateBtn:SetFontString(rt)
+	n.rateBtn:SetScript("OnEnter", function() rt:SetTextColor(1, 0.82, 0) end)
+	n.rateBtn:SetScript("OnLeave", function() rt:SetTextColor(0.5, 0.5, 0.5) end)
+	n.rateBtn:SetScript("OnClick", function(self) if ns.GuideNav then ns.GuideNav.rate(self) end end)
+	n:SetScript("OnEnter", function(self)
+		ground(0.6)
+		if not (self.q and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(self.q)) then return end
+		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+		GameTooltip:AddLine(C_QuestLog.GetTitleForQuestID(self.q) or tostring(self.q), 1, 1, 1)
+		GameTooltip:AddLine("Klick: Details auf der Karte", 0.5, 0.5, 0.5)
+		GameTooltip:Show()
+	end)
+	n:SetScript("OnLeave", function() GameTooltip:Hide(); if not frame:IsMouseOver() then ground(0.35) end end)
+	n:SetScript("OnClick", function(self)
+		local q = self.q
+		if q and QuestMapFrame_OpenToQuestDetails and not InCombatLockdown() then pcall(QuestMapFrame_OpenToQuestDetails, q) end
+	end)
+	-- the distance follows every few frames; any other change of the step lays the list out again
+	local acc = 0
+	n:SetScript("OnUpdate", function(self, el)
+		acc = acc + el
+		if acc < 0.1 then return end
+		acc = 0
+		local d = ns.GuideDist and ns.GuideDist() or ""
+		if d ~= self.distText then self.distText = d; self.dist:SetText(d) end
+		local v = ns.GuideView and ns.GuideView()
+		local key = v and table.concat({ v.head, v.name, v.who, v.objs, v.npc, v.hint, tostring(v.rate) }, "\031") or "off"
+		if key ~= self.key then self.key = key; if self.onChange then self.onChange() end end
+	end)
+	nav = n
+	return n
+end
+
+-- fills the step block and lays it out; returns its height. textOnly (in combat): the rows below hold secure
+-- buttons and cannot move - the texts change, but the lines are held to what was laid out (the rest when the fight ends)
+local function fillNav(v, textOnly)
+	local n = nav or newNav()
+	n.q = v.q
+	n.key = table.concat({ v.head, v.name, v.who, v.objs, v.npc, v.hint, tostring(v.rate) }, "\031")
+	n.distText = v.dist
+	n.dist:SetText(v.dist)
+	for _, e in ipairs(NAV_ORDER) do n[e[1]]:SetText(v[e[1]] or "") end
+	n.rateBtn:SetShown(v.rate)
+	n.nextBtn:SetShown(v.stepping); n.prevBtn:SetShown(v.stepping)
+	if textOnly then
+		for _, e in ipairs(NAV_ORDER) do
+			local el = n[e[1]]
+			if el.SetMaxLines and el.lines then el:SetMaxLines(math.max(1, e[1] == "name" and math.min(2, el.lines) or el.lines)) end
+		end
+		return n.height or 0
+	end
+	-- top line: the action left of the distance (the distance takes what it needs)
+	n.dist:SetWidth(0)
+	local dw = (n.dist.GetUnboundedStringWidth and n.dist:GetUnboundedStringWidth()) or n.dist:GetStringWidth() or 0
+	n.dist:SetWidth(math.min(110, dw + 2))
+	n.head:ClearAllPoints()
+	n.head:SetPoint("TOPLEFT", 0, 0)
+	n.head:SetPoint("RIGHT", n.dist, "LEFT", -6, 0)
+	local h, prev = 0, nil
+	for _, e in ipairs(NAV_ORDER) do
+		local el, gap = n[e[1]], e[2]
+		if el.SetMaxLines then el:SetMaxLines(e[1] == "name" and 2 or 0) end
+		local shown = (el:GetText() or "") ~= ""
+		el:SetShown(shown)
+		el.lines = nil
+		if shown then
+			if prev then
+				el:ClearAllPoints()
+				el:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", el.indent - (prev.indent or 0), -gap)
+				h = h + gap
+			elseif e[1] ~= "head" then
+				-- no action line (e.g. leaving a cave): the first line under the distance's line, if there is one
+				local top = (n.dist:GetText() or "") ~= "" and 14 or 0
+				el:ClearAllPoints()
+				el:SetPoint("TOPLEFT", n, "TOPLEFT", el.indent, -top)
+				h = h + top
+			end
+			if e[1] == "head" and (n.dist:GetText() or "") == "" then el:SetPoint("RIGHT", n, "RIGHT", 0, 0) end
+			h = h + math.max(el:GetStringHeight() or 0, e[1] == "head" and 12 or 0)
+			el.lines = el.GetNumLines and el:GetNumLines() or nil
+			prev = el
+		end
+	end
+	h = math.max(h, 12)
+	-- the buttons: on the dim time line, else a line of their own
+	n.nextBtn:ClearAllPoints()
+	if n.npc:IsShown() then
+		n.nextBtn:SetPoint("RIGHT", n.npc, "RIGHT", 96, 0)
+	else
+		n.nextBtn:SetPoint("TOPRIGHT", n, "TOPRIGHT", 0, -h - 4)
+		h = h + 20
+	end
+	n.prevBtn:ClearAllPoints(); n.prevBtn:SetPoint("RIGHT", n.nextBtn, "LEFT", -2, 0)
+	n.rateBtn:ClearAllPoints(); n.rateBtn:SetPoint("RIGHT", n.prevBtn, "LEFT", -6, 0)
+	n.height = math.floor(h + 2.5)
+	n:SetHeight(n.height)
+	return n.height
+end
+
 local function countText(total)
 	return ("Quests  |cffffffff%d|r / %d"):format(total, (C_QuestLog.GetMaxNumQuestsCanAccept and C_QuestLog.GetMaxNumQuestsCanAccept()) or 25)
 end
@@ -371,6 +529,8 @@ local function textRefresh()
 	for _, r in ipairs(rows) do
 		if r:IsShown() and r.e and r.g and byQ[r.e.q] then fillRow(r, byQ[r.e.q], r.g, true) end
 	end
+	local v = nav and nav:IsShown() and ns.GuideView and ns.GuideView()
+	if v then fillNav(v, true) end
 end
 
 refresh = function()
@@ -383,7 +543,10 @@ refresh = function()
 	frame.dirty = false
 	if not enabled() then frame:Hide(); return end
 	local data, total = collect()
-	if total == 0 then frame:Hide(); return end
+	-- the guide's step: "Jetzt" holds it instead of its quest's row (also with an empty quest log - the first accept)
+	local view = ns.GuideView and ns.GuideView()
+	if view then data.now = {} end
+	if total == 0 and not view then frame:Hide(); return end
 	frame:Show()
 	frame.count:SetText(countText(total))
 	-- all quests in the scroll area (30.11.2026: "show all quests to scroll through, not '… 2 weitere'"); the window
@@ -391,19 +554,28 @@ refresh = function()
 	local y, hi, ri = 0, 0, 0
 	for _, h in ipairs(heads) do h:Hide() end
 	for _, r in ipairs(rows) do r:Hide() end
+	if nav then nav:Hide() end
 	if not frame.collapsed then
 		for _, g in ipairs(GROUPS) do
 			local list = data[g.key]
-			if #list > 0 then
+			local step = view and g.key == "now"
+			if #list > 0 or step then
 				hi = hi + 1
 				local h = heads[hi] or newHead(hi)
 				h.g = g
-				h.text:SetText(("%s  |cff8a8a8a%d|r"):format(g.title:upper(), #list))
+				h.text:SetText(step and g.title:upper() or ("%s  |cff8a8a8a%d|r"):format(g.title:upper(), #list))
 				h.sign:SetTexture(folded(g) and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
 				h:ClearAllPoints()
 				h:SetPoint("TOPLEFT", 8, y)
 				h:Show()
 				y = y - 20
+				if step and not folded(g) then
+					local nh = fillNav(view)
+					nav:ClearAllPoints()
+					nav:SetPoint("TOPLEFT", 8, y)
+					nav:Show()
+					y = y - nh - 6
+				end
 				if not folded(g) then
 					for _, e in ipairs(list) do
 						ri = ri + 1
@@ -515,6 +687,10 @@ local function build()
 		frame.updateThumb()
 	end)
 	frame:Hide()
+	-- the step block's texts changed (Guide.lua refreshes them): the list is laid out again
+	newNav()
+	nav.onChange = later
+	nav:Hide()
 end
 
 -- Blizzard's objective tracker: parked in a hidden frame while our list is on (never in combat: its item buttons are
@@ -556,6 +732,7 @@ end)
 if ns.On then
 	ns.On("step", later)
 	ns.On("guide", later)
+	ns.On("guideview", later)
 	ns.On("settings", function(key)
 		if key == "questList" then blizzard(); later() end
 	end)

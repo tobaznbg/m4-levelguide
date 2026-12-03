@@ -9,7 +9,13 @@ addon. Do not download the source code.
 
 ## Use
 
-- `/m4lg guide` step window (arrow, distance, objectives, next steps), `/m4lg skip`, `/m4lg back`
+- The current step sits at the top of the addon's quest list under the minimap ("Jetzt": what to do, distance,
+  quest, NPC, objectives, "Bewerten" and < >). The old floating step window comes back with the setting "Navi als
+  eigenes schwebendes Fenster" (`/m4lg einstellungen`) or when the quest list is off
+- `/m4lg guide` guide on / off, `/m4lg skip`, `/m4lg back`
+- An accept / turn-in nearby while the current step is an accept or turn-in not done yet: said under it
+  ("Dazu auch: ..."), the planned one stays the step
+- World map: the current walk gold, later walks dotted silver
 - several guides (level guides, dungeon pre-quest guides - the ones active on the website): pick one with the
   "Guide: ..." button in the step window or `/m4lg guides` (`/m4lg guides 2`); progress is kept per guide
 - Steps tick off on their own: accepting, turning in, flights, hearthstone, learning flight points

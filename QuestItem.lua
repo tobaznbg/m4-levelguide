@@ -148,13 +148,20 @@ local function stepQuest()
 end
 
 local pending, shownId = false, nil
+-- the frame the button sits beside: the floating step window, else the quest list that shows the step (03.12.2026)
+local function host()
+	local win = _G.M4LGGuideFrame
+	if win and win:IsShown() then return win end
+	local ql = _G.M4LGQuestList
+	if ql and ql:IsShown() and ns.GuideView and ns.GuideView() then return ql end
+end
 local function update()
 	if InCombatLockdown() then pending = true; return end
 	pending = false
 	local q = stepQuest()
 	local id, _, icon = ns.QuestItem(q)
-	local win = _G.M4LGGuideFrame
-	if not (id and win and win:IsShown() and win:GetRight()) then btn:Hide(); shownId = nil; return end
+	local win = host()
+	if not (id and win and win:GetRight()) then btn:Hide(); shownId = nil; return end
 	-- on the side of the window with more room (the quest tracker usually sits at the right edge of the screen)
 	local s = win:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	local left, right, top = win:GetLeft() * s, win:GetRight() * s, win:GetTop() * s
@@ -206,8 +213,8 @@ end)
 -- the step changes in Guide.lua, the window moves or closes
 local lastKey
 C_Timer.NewTicker(0.5, function()
-	local win = _G.M4LGGuideFrame
-	local key = tostring((stepQuest())) .. ":" .. (win and win:IsShown() and win:GetRight()
+	local win = host()
+	local key = tostring((stepQuest())) .. ":" .. (win and win:GetRight()
 		and (math.floor(win:GetRight()) .. ":" .. math.floor(win:GetTop())) or "off")
 	if key ~= lastKey or pending then lastKey = key; update() end
 end)
