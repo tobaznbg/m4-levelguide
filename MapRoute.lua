@@ -10,15 +10,14 @@
 
 local ADDON, ns = ...
 
-local AHEAD, MAX_QUADS = 40, 4000           -- steps drawn after the current one, line pieces at most
-local DOT_ON, DOT_PERIOD = 2.5, 6            -- later walks dotted: dot length / dot spacing in screen pixels
+local AHEAD, MAX_QUADS = 40, 2500           -- steps drawn after the current one, line pieces at most
 local FRAME_LEVEL = 2014                     -- Questie: paths 2015, icons from 2016 on
 local COLOR = {
 	travel = { 1, 0.78, 0.2 }, objective = { 0.35, 0.75, 1 },
 	accept = { 1, 0.85, 0 }, turnin = { 0.25, 1, 0.4 }, learn = { 1, 1, 1 }, hearth = { 1, 1, 1 },
 }
 -- the walks of later steps: silver, the current one gold (30.11.2026: "das sollten zwei farben sein" - thick and
--- thin gold alone did not tell them apart); the silver ones dotted (03.12.2026, see dashed)
+-- thin gold alone did not tell them apart)
 local LATER_WAY = { 0.86, 0.88, 0.94 }
 -- the quest area the player left (Guide.lua: "Zurück ins Questgebiet") is drawn red instead of blue
 local AWAY_COLOR = { 1, 0.25, 0.2 }
@@ -144,36 +143,10 @@ function Overlap:covers(x1, y1, x2, y2)
 	return self:near(x1, y1) and self:near(x2, y2) and self:near((x1 + x2) / 2, (y1 + y2) / 2)
 end
 
--- Dotted (03.12.2026: "die weißen Linien (nächste Schritte) gepunktet"): the walks of later steps are drawn as
--- dots - pieces `on` long every `period` canvas units along the line. The phase runs on over the line's corners,
--- so the dots keep the same spacing all along; both are given in screen pixels / scale, so it stays at any zoom.
--- The dots are the same pooled quads as solid lines (no new textures per redraw).
-local function dashed(x1, y1, x2, y2, half, c, a, dash, phase)
-	local dx, dy = x2 - x1, y2 - y1
-	local len = math.sqrt(dx * dx + dy * dy)
-	if len <= 0 then return phase end
-	local on, period = dash[1], dash[2]
-	local t = 0
-	while t < len do
-		local p = phase % period
-		if p < on then
-			local e = math.min(len, t + (on - p))
-			quad(x1 + dx * t / len, y1 + dy * t / len, x1 + dx * e / len, y1 + dy * e / len, half, c, a)
-			phase, t = phase + (e - t), e
-		else
-			local e = math.min(len, t + (period - p))
-			phase, t = phase + (e - t), e
-		end
-	end
-	return phase
-end
-
--- record: an Overlap to put the drawn pieces into; avoid: one whose pieces are not drawn over;
--- dash: { on, period } draws the line dotted (nil: solid)
-local function polyline(path, half, c, a, gap, record, avoid, dash)
+-- record: an Overlap to put the drawn pieces into; avoid: one whose pieces are not drawn over
+local function polyline(path, half, c, a, gap, record, avoid)
 	local m = path[1]
 	local px, py
-	local phase = 0
 	for i = 2, #path - 1, 2 do
 		local x, y = canvasXY(m, path[i], path[i + 1])
 		if x then
@@ -182,16 +155,7 @@ local function polyline(path, half, c, a, gap, record, avoid, dash)
 			else
 				local dx, dy = x - px, y - py
 				if dx * dx + dy * dy >= gap * gap or i >= #path - 2 then
-					if dash then
-						-- a piece left out under gold still moves the phase on: the dots stay even past it
-						if avoid and avoid:covers(px, py, x, y) then
-							phase = phase + math.sqrt(dx * dx + dy * dy)
-						else
-							phase = dashed(px, py, x, y, half, c, a, dash, phase)
-						end
-					elseif not (avoid and avoid:covers(px, py, x, y)) then
-						quad(px, py, x, y, half, c, a)
-					end
+					if not (avoid and avoid:covers(px, py, x, y)) then quad(px, py, x, y, half, c, a) end
 					if record then record:add(px, py, x, y) end
 					px, py = x, y
 				end
@@ -375,7 +339,6 @@ local function draw()
 	if on and steps and idx and steps[idx] then
 		local half = 1 / scale   -- 2 px wide (was 4: too thick on the world map, 29.11.2026)
 		local gap = 5 / scale
-		local dots_ = { DOT_ON / scale, DOT_PERIOD / scale }   -- the later walks dotted (see dashed)
 		local dotSize = 16 / scale
 		local groups = {}
 		local gold = newOverlap(6 / scale)
@@ -389,8 +352,7 @@ local function draw()
 			-- objective loops are not drawn: for kill and collect quests the game's own quest areas show better
 			-- where to go than one planned loop through them
 			if s.path and c and showLoop(s) then
-				polyline(s.path, cur and half * 1.6 or half, c, a, gap, cur and gold or nil, (not cur) and gold or nil,
-					c == LATER_WAY and dots_ or nil)
+				polyline(s.path, cur and half * 1.6 or half, c, a, gap, cur and gold or nil, (not cur) and gold or nil)
 			end
 			-- the current collecting step: each of its places, as on the minimap (30.11.2026: only the first of
 			-- four ponds was on the world map) - the next one large and gold, lately visited / used up ones grey
