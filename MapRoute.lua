@@ -365,13 +365,16 @@ local function draw()
 				-- the current way from the player on (the progress the minimap keeps), when he is on its map
 				if cur and prog.path == s.path then
 					local pp = C_Map.GetPlayerMapPosition(s.path[1], "player")
-					local j0 = prog.draw or prog.j
-					if pp and s.path[j0 + 1] then
+					-- gold: the rest of the way from where the player last was on it (all of it, never on it yet - 03.12.2026,
+					-- Thunder Bluff: "warum nicht vom Flügelreiter aus?"); blue: straight to its nearest point
+					local j0, jb = prog.j, prog.draw or prog.j
+					if s.path[j0 + 1] then
 						path = { s.path[1] }
 						for j = j0, #s.path - 1, 2 do path[#path + 1] = s.path[j]; path[#path + 1] = s.path[j + 1] end
-						-- the player to the way: straight, blue (AIR)
+					end
+					if pp and s.path[jb + 1] then
 						local x1, y1 = canvasXY(s.path[1], pp:GetXY())
-						local x2, y2 = canvasXY(s.path[1], s.path[j0], s.path[j0 + 1])
+						local x2, y2 = canvasXY(s.path[1], s.path[jb], s.path[jb + 1])
 						if x1 and x2 then quad(x1, y1, x2, y2, half * 1.6 * AIR_THIN, AIR, 1) end
 					end
 				end
@@ -711,20 +714,23 @@ local function placeMinimap()
 		prog.draw = best or any or prog.j
 		-- the way from the player on: pieces at least MINI_GAP pixels long, only near the visible circle (the mask
 		-- cuts the rest)
-		local lx, ly, lin, air = 0, 0, true, true   -- (the first piece: from the player, straight - AIR)
+		-- gold: the rest of the way from the player's progress on it; blue: straight from the player to its nearest point
+		local lx, ly, lin, bx, by
 		local near = (r * 1.3) ^ 2
 		for _, pt in ipairs(miniPath) do
-			if pt[1] == pc and pt[4] >= prog.draw then
+			if pt[1] == pc and pt[4] >= prog.j then
 				local x, y = screen(pt)
+				if not bx and pt[4] >= prog.draw then bx, by = x, y end
 				local inside = x * x + y * y <= near
 				if not lx then
 					lx, ly, lin = x, y, inside
 				elseif (x - lx) ^ 2 + (y - ly) ^ 2 >= MINI_GAP * MINI_GAP then
-					if inside or lin then miniSegment(lx, ly, x, y, r, air and AIR or nil) end
-					lx, ly, lin, air = x, y, inside, false
+					if inside or lin then miniSegment(lx, ly, x, y, r) end
+					lx, ly, lin = x, y, inside
 				end
 			end
 		end
+		if bx and bx * bx + by * by >= MINI_GAP * MINI_GAP then miniSegment(0, 0, bx, by, r, AIR) end
 		-- the destination's symbol, on the edge when out of range
 		if miniDest and miniDest[1] == pc then
 			local x, y = screen(miniDest)
