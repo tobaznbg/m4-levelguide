@@ -50,6 +50,41 @@ local function atlasHeight(name, default)
 	return (info and info.height and info.height > 0) and info.height or default
 end
 ns.TrackerAtlas = atlas   -- (the navi window's header bar, Guide.lua)
+
+-- a dark ground that fades out at every edge (03.12.2026: "ein dunkler Hintergrund, der an allen Kanten ausfadet"),
+-- behind the quest list and the navi window docked on it: nine pieces - a solid middle, gradients along the
+-- edges, the corners fading along both (a vertical gradient over a horizontal one)
+local BG_A, BG_FADE = 0.55, 28
+local function grad(t, dir, a1, a2)
+	if t.SetGradient and CreateColor then
+		pcall(t.SetGradient, t, dir, CreateColor(0, 0, 0, a1), CreateColor(0, 0, 0, a2))
+	elseif t.SetGradientAlpha then
+		t:SetGradientAlpha(dir, 0, 0, 0, a1, 0, 0, 0, a2)
+	end
+end
+local function fadeGround(parent)
+	local g = CreateFrame("Frame", nil, UIParent)
+	g:SetFrameStrata("BACKGROUND")
+	local function piece()
+		local t = g:CreateTexture(nil, "BACKGROUND")
+		t:SetTexture("Interface\\Buttons\\WHITE8X8")
+		return t
+	end
+	local F = BG_FADE
+	local mid = piece(); mid:SetPoint("TOPLEFT", F, -F); mid:SetPoint("BOTTOMRIGHT", -F, F); mid:SetVertexColor(0, 0, 0, BG_A)
+	local l = piece(); l:SetPoint("TOPLEFT", 0, -F); l:SetPoint("BOTTOMRIGHT", g, "BOTTOMLEFT", F, F); grad(l, "HORIZONTAL", 0, BG_A)
+	local r = piece(); r:SetPoint("TOPRIGHT", 0, -F); r:SetPoint("BOTTOMLEFT", g, "BOTTOMRIGHT", -F, F); grad(r, "HORIZONTAL", BG_A, 0)
+	local t = piece(); t:SetPoint("TOPLEFT", F, 0); t:SetPoint("BOTTOMRIGHT", g, "TOPRIGHT", -F, -F); grad(t, "VERTICAL", BG_A, 0)
+	local b = piece(); b:SetPoint("BOTTOMLEFT", F, 0); b:SetPoint("TOPRIGHT", g, "BOTTOMRIGHT", -F, F); grad(b, "VERTICAL", 0, BG_A)
+	-- corners: a quarter of the ground's alpha, fading outwards along one axis (close enough at this size)
+	local q = BG_A * 0.5
+	local tl = piece(); tl:SetPoint("TOPLEFT"); tl:SetSize(F, F); grad(tl, "HORIZONTAL", 0, q)
+	local tr = piece(); tr:SetPoint("TOPRIGHT"); tr:SetSize(F, F); grad(tr, "HORIZONTAL", q, 0)
+	local bl = piece(); bl:SetPoint("BOTTOMLEFT"); bl:SetSize(F, F); grad(bl, "HORIZONTAL", 0, q)
+	local br = piece(); br:SetPoint("BOTTOMRIGHT"); br:SetSize(F, F); grad(br, "HORIZONTAL", q, 0)
+	return g
+end
+
 local GROUPS = {
 	{ key = "now", title = "Jetzt" },
 	{ key = "done", title = "Abgabe bereit" },
@@ -210,6 +245,20 @@ local function openQuest(q)
 end
 ns.OpenQuest = openQuest   -- (the navi window's click too, Guide.lua)
 local frame, heads, rows = nil, {}, {}
+-- the ground spans the list and, docked on it, the navi window (one ground, no seam between them)
+local function placeGround()
+	local g = frame and frame.ground
+	if not g then return end
+	if not frame:IsShown() then g:Hide() return end
+	local nav = _G.M4LGGuideFrame
+	local up = 0
+	if nav and nav:IsShown() and nav.docked and nav:GetTop() and frame:GetTop() then up = nav:GetTop() - frame:GetTop() end
+	local h = BG_FADE / 2
+	g:ClearAllPoints()
+	g:SetPoint("TOPLEFT", frame, "TOPLEFT", -h, up + h)
+	g:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", h, -h)
+	g:Show()
+end
 local refresh, nav
 
 -- a group's header: the tracker's module header (gold text on its bar with the gold line, the small minus / plus right)
@@ -804,6 +853,9 @@ local function build()
 	-- no ground (as the tracker): the frame itself takes no mouse - the header bar moves it, the rows take their clicks
 	frame = CreateFrame("Frame", "M4LGQuestList", UIParent)
 	frame:SetSize(W, 60)
+	frame.ground = fadeGround(frame)
+	frame:HookScript("OnHide", function() frame.ground:Hide() end)
+	C_Timer.NewTicker(0.5, placeGround)   -- (the navi window comes and goes on its own)
 	frame:SetFrameStrata("LOW")
 	frame:SetClampedToScreen(true)
 	frame:SetMovable(true)

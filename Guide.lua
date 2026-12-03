@@ -1385,11 +1385,20 @@ local function build()
 	-- arrival and the distance to go. SHOW_ARROW = true brings it back.
 	if not SHOW_ARROW then win.arrow.Show = win.arrow.Hide end
 
-	-- close: a small grey X at the bar's right end (the big red panel X did not fit the tracker's look)
+	-- close: the tracker's red minus at the bar's right end, as on the quest list (03.12.2026: "beim Live auch das
+	-- rote Minus statt dem X")
 	local close = CreateFrame("Button", nil, win)
-	close:SetSize(14, 14); close:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
-	close:SetNormalTexture("Interface\\Buttons\\UI-StopButton")
-	close:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+	close:SetSize(16, 16); close:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
+	close:SetNormalTexture("Interface\\Buttons\\UI-MinusButton-Up")
+	close:SetPushedTexture("Interface\\Buttons\\UI-MinusButton-Down")
+	if ns.TrackerAtlas then
+		local n, pt = close:GetNormalTexture(), close:GetPushedTexture()
+		if n and ns.TrackerAtlas(n, "ui-questtrackerbutton-collapse-all", true) and pt then
+			ns.TrackerAtlas(pt, "ui-questtrackerbutton-collapse-all-pressed", true)
+		end
+		local hl = close:CreateTexture(nil, "HIGHLIGHT")
+		if ns.TrackerAtlas(hl, "ui-questtrackerbutton-red-highlight", true) then hl:SetBlendMode("ADD"); hl:SetPoint("CENTER") else hl:Hide() end
+	end
 	close:SetAlpha(0.7)
 	close:SetScript("OnEnter", function(self)
 		self:SetAlpha(1)
