@@ -660,8 +660,8 @@ local function alsoLines(s)
 		seen[q] = true
 		for _, o in ipairs(C_QuestLog.GetQuestObjectives(q) or {}) do
 			if not o.finished and o.text then
-				local title = C_QuestLog.GetTitleForQuestID(q)
-				out[#out + 1] = ("|cff9a9a9aHier auch: %s%s|r"):format(o.text, title and ("  (" .. title .. ")") or "")
+				-- (03.12.2026: "Hier auch" once as a heading, under it only the objectives - no quest names)
+				out[#out + 1] = ("|cff9a9a9a- %s|r"):format(o.text)
 				return
 			end
 		end
@@ -680,6 +680,7 @@ local function alsoLines(s)
 			if #out >= ALSO_MAX then break end
 		end
 	end
+	if #out > 0 then table.insert(out, 1, "|cff9a9a9aHier auch:|r") end
 	return out
 end
 local function findAway()
