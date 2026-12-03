@@ -14,7 +14,10 @@ local AHEAD, MAX_QUADS = 40, 2500           -- steps drawn after the current one
 -- how far the player is along the shown way (03.12.2026, Tobias: the way is drawn from the player, not from where the
 -- step before ended - loops one does not walk were drawn): the index into the way's path of the point the player
 -- last came near; it only moves forward. Minimap and world map draw the way from the player to that point on.
-local prog = { path = nil, j = 2, draw = 2 }   -- draw: where the drawn way starts (j, or the nearest point when far)
+local prog = { path = nil, j = 2, draw = 2 }
+-- the straight line from the player to the way is no way, only a hint (03.12.2026: "die Linie sollte blau sein,
+-- damit man erkennt, dass das nur eine Hilfe ist - Luftlinie, kennt kein Terrain"): drawn blue
+local AIR = { 0.35, 0.75, 1 }   -- draw: where the drawn way starts (j, or the nearest point when far)
 local PROG_NEAR, PROG_AHEAD = 35, 80   -- yards to a path point that count as there; path points looked at ahead
 local FRAME_LEVEL = 2014                     -- Questie: paths 2015, icons from 2016 on
 local COLOR = {
@@ -361,10 +364,14 @@ local function draw()
 				-- the current way from the player on (the progress the minimap keeps), when he is on its map
 				if cur and prog.path == s.path then
 					local pp = C_Map.GetPlayerMapPosition(s.path[1], "player")
-					if pp then
-						local ux, uy = pp:GetXY()
-						path = { s.path[1], ux, uy }
-						for j = prog.draw or prog.j, #s.path - 1, 2 do path[#path + 1] = s.path[j]; path[#path + 1] = s.path[j + 1] end
+					local j0 = prog.draw or prog.j
+					if pp and s.path[j0 + 1] then
+						path = { s.path[1] }
+						for j = j0, #s.path - 1, 2 do path[#path + 1] = s.path[j]; path[#path + 1] = s.path[j + 1] end
+						-- the player to the way: straight, blue (AIR)
+						local x1, y1 = canvasXY(s.path[1], pp:GetXY())
+						local x2, y2 = canvasXY(s.path[1], s.path[j0], s.path[j0 + 1])
+						if x1 and x2 then quad(x1, y1, x2, y2, half * 1.6, AIR, 1) end
 					end
 				end
 				polyline(path, cur and half * 1.6 or half, c, a, gap, cur and gold or nil, (not cur) and gold or nil)
@@ -515,7 +522,7 @@ local function miniLine(i)
 end
 
 -- a line piece between two points in minimap pixels from the center (y up)
-local function miniSegment(x1, y1, x2, y2, r)
+local function miniSegment(x1, y1, x2, y2, r, c)
 	local dx, dy = x2 - x1, y2 - y1
 	local len = math.sqrt(dx * dx + dy * dy)
 	if len < 0.5 then return end
@@ -535,7 +542,8 @@ local function miniSegment(x1, y1, x2, y2, r)
 	t:SetVertexOffset(UR, elx - maxX, minY - ely)
 	t:SetVertexOffset(LL, srx - minX, maxY - sry)
 	t:SetVertexOffset(LR, erx - maxX, maxY - ery)
-	t:SetVertexColor(miniColor[1], miniColor[2], miniColor[3], 0.95)
+	c = c or miniColor
+	t:SetVertexColor(c[1], c[2], c[3], 0.95)
 	t:Show()
 end
 
@@ -701,7 +709,7 @@ local function placeMinimap()
 		prog.draw = best or any or prog.j
 		-- the way from the player on: pieces at least MINI_GAP pixels long, only near the visible circle (the mask
 		-- cuts the rest)
-		local lx, ly, lin = 0, 0, true
+		local lx, ly, lin, air = 0, 0, true, true   -- (the first piece: from the player, straight - AIR)
 		local near = (r * 1.3) ^ 2
 		for _, pt in ipairs(miniPath) do
 			if pt[1] == pc and pt[4] >= prog.draw then
@@ -710,8 +718,8 @@ local function placeMinimap()
 				if not lx then
 					lx, ly, lin = x, y, inside
 				elseif (x - lx) ^ 2 + (y - ly) ^ 2 >= MINI_GAP * MINI_GAP then
-					if inside or lin then miniSegment(lx, ly, x, y, r) end
-					lx, ly, lin = x, y, inside
+					if inside or lin then miniSegment(lx, ly, x, y, r, air and AIR or nil) end
+					lx, ly, lin, air = x, y, inside, false
 				end
 			end
 		end
