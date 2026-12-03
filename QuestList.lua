@@ -914,6 +914,9 @@ local function build()
 	-- (the navi window comes and goes on its own: the stack again when it did, the ground follows)
 	C_Timer.NewTicker(0.25, function()
 		local nav = _G.M4LGGuideFrame
+		-- (03.12.2026: after a /reload the navi window docked before the list was shown, stayed free - in the middle
+		-- of the screen): a shown, undocked window docks once the list is there
+		if nav and nav:IsShown() and not nav.docked and frame:IsShown() and ns.GuideDock then ns.GuideDock() end
 		local docked = (nav and nav:IsShown() and nav.docked) and true or false
 		if docked ~= lastDocked then stack() end
 		placeGround()
