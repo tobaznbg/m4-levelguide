@@ -367,6 +367,9 @@ local function newHead(i)
 	b.sign:SetScript("OnClick", toggle)
 	b:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1) end)
 	b:SetScript("OnLeave", function(self) self.text:SetTextColor(SUB[1], SUB[2], SUB[3]) end)
+	-- the mouse wheel over a header scrolls the list (03.12.2026: "der Scroll ist buggy" - the rows and headers
+	-- took the wheel and the list scrolled only between them)
+	b:EnableMouseWheel(true); b:SetScript("OnMouseWheel", function(_, d) if frame.wheel then frame.wheel(d) end end)
 	heads[i] = b
 	return b
 end
@@ -489,6 +492,7 @@ local function newRow(i)
 	it:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	it:Hide()
 	b.item = it
+	b:EnableMouseWheel(true); b:SetScript("OnMouseWheel", function(_, d) if frame.wheel then frame.wheel(d) end end)
 	rows[i] = b
 	return b
 end
@@ -1002,13 +1006,31 @@ local function build()
 		thumb:SetPoint("TOPRIGHT", sf, "TOPRIGHT", -2, -((h - th) * sf:GetVerticalScroll() / max_))
 		thumb:Show()
 	end
-	sf:EnableMouseWheel(true)
-	sf:SetScript("OnMouseWheel", function(self, delta)
+	-- rows and headers scrolled out of the view take no mouse (they lay invisibly over the navi window and the rest)
+	local function mouseInView()
+		if InCombatLockdown() then return end
+		local top, bottom = sf:GetTop(), sf:GetBottom()
+		if not (top and bottom) then return end
+		local function set(f)
+			if not f:IsShown() then return end
+			local ft, fb = f:GetTop(), f:GetBottom()
+			local inside = ft and fb and fb < top - 2 and ft > bottom + 2
+			f:EnableMouse(inside and true or false)
+			if f.item and f.item:IsShown() then f.item:EnableMouse(inside and true or false) end
+		end
+		for _, r in ipairs(rows) do set(r) end
+		for _, h in ipairs(heads) do set(h) end
+	end
+	frame.wheel = function(delta)
 		if InCombatLockdown() then return end   -- (scrolling moves the secure item buttons)
-		local v = math.max(0, math.min(frame.maxScroll or 0, self:GetVerticalScroll() - delta * 40))
-		self:SetVerticalScroll(v)
+		local v = math.max(0, math.min(frame.maxScroll or 0, sf:GetVerticalScroll() - delta * 40))
+		sf:SetVerticalScroll(v)
 		frame.updateThumb()
-	end)
+	end
+	sf:EnableMouseWheel(true)
+	sf:SetScript("OnMouseWheel", function(_, delta) frame.wheel(delta) end)
+	local upd = frame.updateThumb
+	frame.updateThumb = function() upd(); mouseInView() end
 	frame:Hide()
 	-- the step block's texts changed (Guide.lua refreshes them): the list is laid out again
 	newNav()
