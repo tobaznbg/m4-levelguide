@@ -1690,10 +1690,12 @@ showPortrait = function(id)
 	id = tonumber(id)
 	if not id or dRun then
 		pf.id = nil
-		-- docked over the quest list the portrait's column stays (empty): window and list stay as wide (03.12.2026)
-		if win.docked then if pf.model.ClearModel then pf.model:ClearModel() end; pf:Show() else pf:Hide() end
+		-- docked without an NPC: the window takes the portrait's column - its text starts at the list's left edge
+		pf:Hide()
+		win:SetWidth(win.docked and WIN_W + PORTRAIT or WIN_W)
 		return
 	end
+	win:SetWidth(WIN_W)
 	local m = pf.model
 	local empty = not (m.GetModelFileID and m:GetModelFileID())
 	if pf.id ~= id or (empty and GetTime() - (pf.at or 0) > 2) then
