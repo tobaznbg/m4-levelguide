@@ -1688,7 +1688,12 @@ showPortrait = function(id)
 	local pf = win and win.portrait
 	if not pf then return end
 	id = tonumber(id)
-	if not id or dRun then pf:Hide(); pf.id = nil; return end
+	if not id or dRun then
+		pf.id = nil
+		-- docked over the quest list the portrait's column stays (empty): window and list stay as wide (03.12.2026)
+		if win.docked then if pf.model.ClearModel then pf.model:ClearModel() end; pf:Show() else pf:Hide() end
+		return
+	end
 	local m = pf.model
 	local empty = not (m.GetModelFileID and m:GetModelFileID())
 	if pf.id ~= id or (empty and GetTime() - (pf.at or 0) > 2) then
@@ -2192,6 +2197,7 @@ ns.GuideDock = function()
 	local ql = _G.M4LGQuestList
 	local docked = ql and ql:IsShown() and ns.Setting and ns.Setting("questList") ~= false
 	win:ClearAllPoints()
+	win.docked = docked and true or false
 	if docked then
 		win:SetPoint("BOTTOMRIGHT", ql, "TOPRIGHT", 0, 4)
 		win:SetMovable(false); win:RegisterForDrag()

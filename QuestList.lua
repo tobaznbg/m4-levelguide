@@ -676,14 +676,17 @@ local function build()
 	frame:SetScript("OnDragStart", function(self) if not InCombatLockdown() then self:StartMoving() end end)
 	frame:SetScript("OnDragStop", function(self)
 		self:StopMovingOrSizing()
-		local l, t = self:GetLeft(), self:GetTop()
-		if l and t then
-			self:ClearAllPoints(); self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
-			db().point = { l, t }
+		-- kept by its top right corner (03.12.2026: wider, a list kept by its left edge ran off the screen's right side)
+		local r, t = self:GetRight(), self:GetTop()
+		if r and t then
+			self:ClearAllPoints(); self:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t)
+			db().point = { r, t, "right" }
 		end
 	end)
 	local p = db().point
-	if p then frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p[1], p[2])
+	if p and p[3] == "right" then frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", p[1], p[2])
+	elseif p then   -- an old place (its left edge at 300 px wide): the same right edge
+		frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", p[1] + 300, p[2]); db().point = { p[1] + 300, p[2], "right" }
 	else frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -40, -250) end
 	frame.count = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	frame.count:SetPoint("TOPLEFT", 10, -8)
