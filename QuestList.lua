@@ -76,12 +76,20 @@ local function fadeGround(parent)
 	local r = piece(); r:SetPoint("TOPRIGHT", 0, -F); r:SetPoint("BOTTOMLEFT", g, "BOTTOMRIGHT", -F, F); grad(r, "HORIZONTAL", BG_A, 0)
 	local t = piece(); t:SetPoint("TOPLEFT", F, 0); t:SetPoint("BOTTOMRIGHT", g, "TOPRIGHT", -F, -F); grad(t, "VERTICAL", BG_A, 0)
 	local b = piece(); b:SetPoint("BOTTOMLEFT", F, 0); b:SetPoint("TOPRIGHT", g, "BOTTOMRIGHT", -F, F); grad(b, "VERTICAL", 0, BG_A)
-	-- corners: a quarter of the ground's alpha, fading outwards along one axis (close enough at this size)
-	local q = BG_A * 0.5
-	local tl = piece(); tl:SetPoint("TOPLEFT"); tl:SetSize(F, F); grad(tl, "HORIZONTAL", 0, q)
-	local tr = piece(); tr:SetPoint("TOPRIGHT"); tr:SetSize(F, F); grad(tr, "HORIZONTAL", q, 0)
-	local bl = piece(); bl:SetPoint("BOTTOMLEFT"); bl:SetSize(F, F); grad(bl, "HORIZONTAL", 0, q)
-	local br = piece(); br:SetPoint("BOTTOMRIGHT"); br:SetSize(F, F); grad(br, "HORIZONTAL", q, 0)
+	-- corners: fading along both edges (03.12.2026: one-way corner gradients left dark blocks) - stripes across
+	-- the corner, each a gradient along the corner's other axis up to the ground's alpha times the stripe's place
+	local N = 16
+	local sw = F / N
+	for i = 1, N do
+		local a = BG_A * (i - 0.5) / N   -- (toward the middle: stripe N)
+		local off = (i - 1) * sw
+		-- top left / bottom left: stripes from the left edge inwards, gradient vertical
+		local t1 = piece(); t1:SetSize(sw, F); t1:SetPoint("TOPLEFT", off, 0); grad(t1, "VERTICAL", a, 0)
+		local t2 = piece(); t2:SetSize(sw, F); t2:SetPoint("BOTTOMLEFT", off, 0); grad(t2, "VERTICAL", 0, a)
+		-- top right / bottom right: stripes from the right edge inwards
+		local t3 = piece(); t3:SetSize(sw, F); t3:SetPoint("TOPRIGHT", -off, 0); grad(t3, "VERTICAL", a, 0)
+		local t4 = piece(); t4:SetSize(sw, F); t4:SetPoint("BOTTOMRIGHT", -off, 0); grad(t4, "VERTICAL", 0, a)
+	end
 	return g
 end
 

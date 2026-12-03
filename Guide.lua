@@ -1241,7 +1241,11 @@ relayout = function()
 	end
 	-- (the footer row only when it says something: the arrows and "Bewerten" are gone)
 	local foot = (win.foot and (win.foot:GetText() or "") ~= "" and win.foot:IsShown()) or (win.guideBtn and win.guideBtn:IsShown() and (win.guideBtn:GetText() or "") ~= "")
-	win:SetHeight(math.floor(h + 8 + (foot and 24 or 6) + 0.5))
+	local wh = math.floor(h + 8 + (foot and 24 or 6) + 0.5)
+	-- with the NPC's portrait the window is at least tall enough for a portrait as tall as it is wide (03.12.2026:
+	-- without the footer the portrait under the bar had shrunk to a strip)
+	if win.portrait and win.portrait:IsShown() then wh = math.max(wh, (win.topH or 32) + 2 + PORTRAIT) end
+	win:SetHeight(wh)
 	-- the debug window
 	local dbg = win.dbg
 	if not dbg then return end
