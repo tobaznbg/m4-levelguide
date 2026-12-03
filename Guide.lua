@@ -1212,8 +1212,8 @@ end
 -- big and white, its objectives like the tracker's (done ones grey), the rest small and dim; the height follows the
 -- content (empty lines take no room). The field names (win.head, name, objs, npc, next, timing, rest, xp, hint,
 -- dist, guideBtn) stay what the rest of the file writes to.
-local WIN_W = 274   -- with the portrait (PORTRAIT) as wide as the quest list it docks on (QuestList.lua W 330)
-local PORTRAIT = 56   -- the NPC portrait left of the window (px)
+local WIN_W = 258   -- with the portrait (PORTRAIT) as wide as the quest list it docks on (QuestList.lua W 330)
+local PORTRAIT = 72   -- the NPC portrait left of the window (px)
 local function fontOr(name, fallback) return (rawget(_G, name) and name) or fallback end
 -- the next step right under the NPC (an arrow in front, no rule any more)
 local LAYOUT = { { "name", 4 }, { "who", 3 }, { "next", 4 }, { "objs", 6 }, { "npc", 4 }, { "hint", 6 } }
@@ -1244,7 +1244,7 @@ relayout = function()
 	local wh = math.floor(h + 8 + (foot and 24 or 6) + 0.5)
 	-- with the NPC's portrait the window is at least tall enough for a portrait as tall as it is wide (03.12.2026:
 	-- without the footer the portrait under the bar had shrunk to a strip)
-	if win.portrait and win.portrait:IsShown() then wh = math.max(wh, (win.topH or 32) + 2 + PORTRAIT) end
+	if win.portrait and win.portrait:IsShown() then wh = math.max(wh, (win.topH or 32) + 2 + PORTRAIT + 18) end   -- (taller than wide: head and shoulders, 03.12.2026)
 	win:SetHeight(wh)
 	-- the debug window
 	local dbg = win.dbg
