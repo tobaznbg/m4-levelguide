@@ -14,7 +14,7 @@ local SECTIONS = {
 	} },
 	{ title = "Questliste", options = {
 		{ key = "questList", default = true, label = "Eigene Questliste statt Blizzards Zielverfolgung",
-		  tip = "Zeigt die Quests nach dem Plan geordnet (Jetzt, Abgabe bereit, Offen, Nicht im Plan, Gruppe & Dungeon) im Stil des Guide-Fensters und blendet Blizzards Zielverfolgung aus. Aus: Blizzards Liste kommt zurück." },
+		  tip = "Zeigt die Quests nach dem Plan geordnet (Jetzt, Abgabe bereit, Offen, Nicht im Plan, Gruppe & Dungeon) im Stil von Blizzards Zielverfolgung und blendet Blizzards Zielverfolgung aus. Aus: Blizzards Liste kommt zurück." },
 		{ key = "navPortrait", default = true, label = "NPC-Bild in der Questliste",
 		  tip = "Zeigt im Jetzt-Eintrag der Questliste links ein kleines Bild des NPCs (Questgeber, Abgabe-NPC oder der Mob des Ziels)." },
 		{ key = "navWindow", default = true, label = "Navi-Fenster über der Questliste",

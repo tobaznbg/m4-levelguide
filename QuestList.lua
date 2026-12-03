@@ -16,14 +16,40 @@
 -- indented, then dim the quest's time; rate and < > as small buttons. No frame of its own (the list's ground). Left
 -- of it the NPC's portrait (03.12.2026: "wo ist mein NPC-Bild hin?"), small, setting navPortrait. The
 -- texts are the step window's (ns.GuideView, Guide.lua), which is hidden then unless the setting navWindow is on.
+-- The look is Forever's own objective tracker (03.12.2026: "das ist das original questlog overlay. wir weichen schon
+-- ordentlich ab"), built from the same parts as Blizzard_ObjectiveTracker in the 1.60 client (read from its CASC):
+-- no ground; on top the tracker's header bar (atlas ui-questtracker-primary-objective-header, ObjectiveTrackerHeaderFont,
+-- the red collapse-all button), each group a module header (UI-QuestTracker-Secondary-Objective-Header, the small
+-- minus right); each quest a block: the POI circle left ("…" in progress, "?" ready), "[8] Title" in the difficulty
+-- colour, the objectives as "- " lines (ObjectiveTrackerLineFont, 0.8 grey; done ones grey with the tracker's check);
+-- the quest item as the tracker's item button at the right edge. Spacing as the tracker's module (blocks 10 apart,
+-- lines 4, 10 under a header). Missing atlases fall back to plain textures.
 local ADDON, ns = ...
 
 local W, MAX_H = 330, 480   -- (as wide as the navi window with its portrait, docked on top - Guide.lua WIN_W)
 local ICONS = "Interface\\AddOns\\m4-levelguide\\media\\icons\\"
-local ICON = {
-	done = "Interface\\GossipFrame\\ActiveQuestIcon", monster = ICONS .. "kill", item = ICONS .. "loot",
-	object = ICONS .. "object", use = ICONS .. "use", other = ICONS .. "walk",
-}
+local ICON = { done = "Interface\\GossipFrame\\ActiveQuestIcon", open = "Interface\\GossipFrame\\IncompleteQuestIcon" }
+-- the tracker's geometry (Blizzard_ObjectiveTrackerModule.lua / Container.lua)
+local TOP_H, MOD_TOP = 32, 38          -- the header bar; where the first group starts
+local HEAD_H, FROM_HEAD = 25, 10       -- a group's header, the room under it to the first quest
+local BLOCK_GAP, LINE_GAP = 10, 4      -- between quests, between a quest's lines
+local TX = 33                          -- the quest titles' left edge (the POI circle left of it)
+local TEXT_X = 14                      -- the headers' text
+-- Blizzard's colours (OBJECTIVE_TRACKER_COLOR)
+local C_NORMAL, C_HIGH, C_DONE = { 0.8, 0.8, 0.8 }, { 1, 1, 1 }, { 0.6, 0.6, 0.6 }
+-- a font object of the tracker where the client has it
+local function font(name, fallback) return (rawget(_G, name) and name) or fallback end
+-- an atlas where the client has it (false: the caller falls back)
+local function atlas(tex, name, useSize)
+	if C_Texture and C_Texture.GetAtlasInfo and not C_Texture.GetAtlasInfo(name) then return false end
+	local ok, r = pcall(tex.SetAtlas, tex, name, useSize)
+	return ok and r ~= false
+end
+local function atlasHeight(name, default)
+	local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name)
+	return (info and info.height and info.height > 0) and info.height or default
+end
+ns.TrackerAtlas = atlas   -- (the navi window's header bar, Guide.lua)
 local GROUPS = {
 	{ key = "now", title = "Jetzt" },
 	{ key = "done", title = "Abgabe bereit" },
@@ -143,23 +169,28 @@ local function collect()
 	return out, total
 end
 
-local function iconOf(e)
-	if e.done then return ICON.done end
-	if ns.QuestItem then
-		local ok, id, _, icon = pcall(ns.QuestItem, e.q)
-		if ok and id then return icon or ICON.use end
+-- "[8] Title" in the quest's difficulty colour, as the tracker writes it (the client's own
+-- SetQuestTitleLevelAndDifficultyColor where it has it); a quest of the player's level in the tracker's title gold
+local function trackerTitle(q, title, level)
+	local f = rawget(_G, "SetQuestTitleLevelAndDifficultyColor")
+	if f and q then
+		local ok, t = pcall(f, q, title)
+		if ok and type(t) == "string" and t ~= "" then return t end
 	end
-	for _, o in ipairs(e.objs) do
-		if not o.finished then return ICON[o.type] or ICON.other end
-	end
-	return ICON.other
-end
-
-local function levelText(level)
-	if not level or level <= 0 then return "" end
+	if not level or level <= 0 then return title end
 	local c = GetQuestDifficultyColor and GetQuestDifficultyColor(level)
-	if c then return ("|cff%02x%02x%02x%d|r "):format(c.r * 255, c.g * 255, c.b * 255, level) end
-	return level .. " "
+	local s = ("[%d] %s"):format(level, title)
+	if c and not (c.r > 0.95 and c.g > 0.95 and c.b < 0.1) then
+		return ("|cff%02x%02x%02x%s|r"):format(c.r * 255, c.g * 255, c.b * 255, s)
+	end
+	return s
+end
+-- a quest in the log by its id as the tracker writes it (nil when it is not in the log): the navi window's quest
+ns.TrackerQuestTitle = function(q, title)
+	local idx = C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q)
+	local info = idx and C_QuestLog.GetInfo(idx)
+	if not info then return nil end
+	return trackerTitle(q, title or info.title, info.level)
 end
 
 -- frame -------------------------------------------------------------------------------------------------------------
@@ -181,27 +212,49 @@ ns.OpenQuest = openQuest   -- (the navi window's click too, Guide.lua)
 local frame, heads, rows = nil, {}, {}
 local refresh, nav
 
-local function ground(a) frame:SetBackdropColor(0, 0, 0, a) end
-
+-- a group's header: the tracker's module header (gold text on its bar with the gold line, the small minus / plus right)
+local function setFoldSign(btn, isFolded)
+	local n, p = btn:GetNormalTexture(), btn:GetPushedTexture()
+	local key = isFolded and "expand" or "collapse"
+	if not (n and atlas(n, "ui-questtrackerbutton-secondary-" .. key, true)) then
+		btn:SetNormalTexture(isFolded and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+		return
+	end
+	if p then atlas(p, "ui-questtrackerbutton-secondary-" .. key .. "-pressed", true) end
+end
 local function newHead(i)
 	local b = CreateFrame("Button", nil, frame.content)
-	b:SetSize(W - 16, 18)
-	b.sign = b:CreateTexture(nil, "ARTWORK")
-	b.sign:SetSize(11, 11)
-	b.sign:SetPoint("LEFT", 0, 0)
-	b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	b.text:SetPoint("LEFT", b.sign, "RIGHT", 4, 0)
-	b.line = b:CreateTexture(nil, "ARTWORK")
-	b.line:SetColorTexture(1, 0.82, 0, 0.2)
-	b.line:SetHeight(1)
-	b.line:SetPoint("LEFT", b.text, "RIGHT", 6, 0)
-	b.line:SetPoint("RIGHT", b, "RIGHT", 0, 0)
-	b:SetScript("OnClick", function(self)
-		db().fold[self.g.key] = not folded(self.g)
+	b:SetSize(W, 26)
+	b.bg = b:CreateTexture(nil, "BACKGROUND")
+	b.bg:SetPoint("LEFT"); b.bg:SetPoint("RIGHT")
+	if atlas(b.bg, "UI-QuestTracker-Secondary-Objective-Header", false) then
+		b.bg:SetHeight(atlasHeight("UI-QuestTracker-Secondary-Objective-Header", 26))
+	else
+		b.bg:SetColorTexture(1, 0.82, 0, 0.35); b.bg:ClearAllPoints()
+		b.bg:SetPoint("BOTTOMLEFT", 4, 1); b.bg:SetPoint("BOTTOMRIGHT", -4, 1); b.bg:SetHeight(1)
+	end
+	b.bg:SetPoint("CENTER")
+	b.text = b:CreateFontString(nil, "ARTWORK", font("ObjectiveTrackerHeaderFont", "GameFontNormalMed1"))
+	b.text:SetPoint("LEFT", TEXT_X, 0)
+	b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
+	b.text:SetTextColor(1, 0.82, 0)
+	-- the small minus / plus (a button of its own as in the tracker; its click is the header's)
+	b.sign = CreateFrame("Button", nil, b)
+	b.sign:SetSize(16, 16)
+	b.sign:SetPoint("RIGHT", 1, 0)
+	b.sign:SetNormalTexture("Interface\\Buttons\\UI-MinusButton-Up")
+	b.sign:SetPushedTexture("Interface\\Buttons\\UI-MinusButton-Down")
+	local hl = b.sign:CreateTexture(nil, "HIGHLIGHT")
+	if atlas(hl, "ui-questtrackerbutton-yellow-highlight", true) then hl:SetBlendMode("ADD"); hl:SetPoint("CENTER") else hl:Hide() end
+	local function toggle(self)
+		local h = self.g and self or self:GetParent()
+		db().fold[h.g.key] = not folded(h.g)
 		refresh()
-	end)
-	b:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1); ground(0.6) end)
-	b:SetScript("OnLeave", function(self) self.text:SetTextColor(1, 0.82, 0); if not frame:IsMouseOver() then ground(0.35) end end)
+	end
+	b:SetScript("OnClick", toggle)
+	b.sign:SetScript("OnClick", toggle)
+	b:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1) end)
+	b:SetScript("OnLeave", function(self) self.text:SetTextColor(1, 0.82, 0) end)
 	heads[i] = b
 	return b
 end
@@ -223,77 +276,105 @@ local function showTip(row)
 	elseif e.done then GameTooltip:AddLine("Bereit zur Abgabe" .. (e.npc and (" bei " .. e.npc) or ""), 0.2, 0.8, 0.35) end
 	if e.step then GameTooltip:AddLine(("Im Plan: Schritt %d"):format(e.step), 1, 0.82, 0)
 	else GameTooltip:AddLine("Nicht im Plan", 0.6, 0.6, 0.6) end
-	GameTooltip:AddLine("Klick: Details auf der Karte", 0.5, 0.5, 0.5)
+	GameTooltip:AddLine("Klick: im Questlog öffnen", 0.5, 0.5, 0.5)
 	GameTooltip:Show()
+end
+
+-- the title's colour where the client's text has none (Blizzard's OBJECTIVE_TRACKER_BLOCK_HEADER_COLOR; under the
+-- mouse NORMAL_FONT_COLOR)
+local function titleColor(b, hover)
+	local c = (not hover and rawget(_G, "OBJECTIVE_TRACKER_BLOCK_HEADER_COLOR")) or rawget(_G, "NORMAL_FONT_COLOR")
+	if c then b.title:SetTextColor(c.r, c.g, c.b) else b.title:SetTextColor(1, 0.82, 0) end
+end
+-- a quest's objective line: the dash, the text right of it (wrapped lines stay right of the dash), the check left
+local function lineOf(b, k)
+	local l = b.lines[k]
+	if l then return l end
+	l = {}
+	l.dash = b:CreateFontString(nil, "ARTWORK", font("ObjectiveTrackerLineFont", "GameFontHighlight"))
+	l.dash:SetText(rawget(_G, "QUEST_DASH") or "- ")
+	l.text = b:CreateFontString(nil, "ARTWORK", font("ObjectiveTrackerLineFont", "GameFontHighlight"))
+	l.text:SetJustifyH("LEFT"); l.text:SetJustifyV("TOP")
+	l.text:SetPoint("TOPLEFT", l.dash, "TOPRIGHT", 0, 0)
+	l.check = b:CreateTexture(nil, "ARTWORK")
+	l.check:SetSize(16, 16)
+	l.check:SetPoint("TOPLEFT", l.dash, "TOPLEFT", -10, 2)
+	if not atlas(l.check, "ui-questtracker-tracker-check", false) then l.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check") end
+	b.lines[k] = l
+	return l
+end
+local function lineColor(l, hover)
+	local c = l.done and C_DONE or (hover and C_HIGH or C_NORMAL)
+	l.text:SetTextColor(c[1], c[2], c[3]); l.dash:SetTextColor(c[1], c[2], c[3])
 end
 
 local function newRow(i)
 	local b = CreateFrame("Button", nil, frame.content)
-	b:SetWidth(W - 16)
-	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetSize(14, 14)
-	b.icon:SetPoint("TOPLEFT", 0, -1)
-	-- a later turn-in: the map's clock on the "?" (lower right)
-	b.clock = b:CreateTexture(nil, "OVERLAY")
+	b:SetWidth(W - 4)
+	b.lines = {}
+	-- the POI circle of the tracker (UI-QuestPoi-QuestNumber with "…" / "?" on it), left of the title
+	b.poi = CreateFrame("Frame", nil, b)
+	b.poi:SetSize(20, 20)
+	b.poi:SetPoint("CENTER", b, "TOPLEFT", TX - 17, -5)
+	b.poi.bg = b.poi:CreateTexture(nil, "BACKGROUND")
+	b.poi.bg:SetPoint("CENTER")
+	b.poi.icon = b.poi:CreateTexture(nil, "ARTWORK")
+	b.poi.icon:SetPoint("CENTER")
+	-- a later turn-in: the map's clock on the circle (lower right)
+	b.clock = b.poi:CreateTexture(nil, "OVERLAY")
 	b.clock:SetSize(10, 10)
-	b.clock:SetPoint("CENTER", b.icon, "BOTTOMRIGHT", -1, 2)
+	b.clock:SetPoint("CENTER", b.poi, "BOTTOMRIGHT", -1, 2)
 	b.clock:SetTexture(ICONS .. "clock")
-	b.right = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	b.right:SetPoint("TOPRIGHT", 0, -2)
-	b.right:SetJustifyH("RIGHT")
-	b.title = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	b.title:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 5, 0)
-	b.title:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
-	b.title:SetJustifyH("LEFT")
-	b.title:SetWordWrap(false)
-	b.sub = b:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	b.sub:SetPoint("TOPLEFT", b.title, "BOTTOMLEFT", 0, -2)
-	b.sub:SetPoint("RIGHT", b, "RIGHT", 0, 0)
-	b.sub:SetJustifyH("LEFT")
-	if b.sub.SetSpacing then b.sub:SetSpacing(2) end
-	b:SetScript("OnEnter", function(self) self.title:SetTextColor(1, 0.82, 0); ground(0.6); showTip(self) end)
+	b.title = b:CreateFontString(nil, "ARTWORK", font("ObjectiveTrackerLineFont", "GameFontNormal"))
+	b.title:SetPoint("TOPLEFT", TX, 0)
+	b.title:SetJustifyH("LEFT"); b.title:SetJustifyV("TOP")
+	b.title:SetWordWrap(true)
+	if b.title.SetMaxLines then b.title:SetMaxLines(2) end
+	b:SetScript("OnEnter", function(self)
+		titleColor(self, true)
+		for _, l in ipairs(self.lines) do lineColor(l, true) end
+		showTip(self)
+	end)
 	b:SetScript("OnLeave", function(self)
-		self.title:SetTextColor(self.dim and 0.6 or 1, self.dim and 0.6 or 1, self.dim and 0.6 or 1)
+		titleColor(self, false)
+		for _, l in ipairs(self.lines) do lineColor(l, false) end
 		GameTooltip:Hide()
-		if not frame:IsMouseOver() then ground(0.35) end
 	end)
 	b:SetScript("OnClick", function(self)
 		local q = self.e and self.e.q
 		if q then openQuest(q) end
 	end)
 	-- the quest's item to use (30.11.2026: "I can't press the quest items any more" - Blizzard's tracker, which had
-	-- them, is hidden): a secure button over the row's icon; set up, moved, shown and hidden only out of combat
+	-- them, is hidden): a secure button at the row's right edge like the tracker's item button; set up, shown and
+	-- hidden only out of combat
 	local it = CreateFrame("Button", nil, b, "SecureActionButtonTemplate")
-	it:SetSize(18, 18)
-	-- anchored to the row itself, over the icon (14 px at 0,-1): a secure button anchored to the icon texture made
-	-- the game refuse the SetPoint (30.11.2026)
-	it:SetPoint("TOPLEFT", b, "TOPLEFT", -2, 1)
+	it:SetSize(26, 26)
+	-- anchored to the row itself (a secure button anchored to a texture made the game refuse the SetPoint, 30.11.2026)
+	it:SetPoint("TOPRIGHT", b, "TOPRIGHT", 0, 2)
 	it:SetAttribute("type", "item")
 	it:RegisterForClicks("AnyUp", "AnyDown")
-	it.icon = it:CreateTexture(nil, "ARTWORK")
+	it.icon = it:CreateTexture(nil, "BORDER")
 	it.icon:SetAllPoints()
-	it.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-	it:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-	it:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
-	it.border = it:CreateTexture(nil, "OVERLAY")
-	it.border:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
-	it.border:SetBlendMode("ADD")
-	it.border:SetVertexColor(1, 0.82, 0)
-	it.border:SetPoint("CENTER")
-	it.border:SetSize(34, 34)
-	it.count = it:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
-	it.count:SetPoint("BOTTOMRIGHT", 3, -2)
 	it.cd = CreateFrame("Cooldown", nil, it, "CooldownFrameTemplate")
 	it.cd:SetAllPoints()
+	it.frameTex = it:CreateTexture(nil, "ARTWORK")
+	it.frameTex:SetSize(42, 42)
+	it.frameTex:SetPoint("CENTER")
+	if not atlas(it.frameTex, "UI-QuestTrackerButton-QuestItem-Frame", false) then
+		it.frameTex:SetTexture("Interface\\Buttons\\UI-Quickslot2"); it.frameTex:SetSize(44, 44)
+	end
+	it:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+	it:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
+	it.count = it:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+	it.count:SetPoint("BOTTOMRIGHT", -3, 2)
 	it:SetScript("OnEnter", function(self)
 		if not self.itemId then return end
-		ground(0.6)
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 		GameTooltip:SetItemByID(self.itemId)
 		GameTooltip:AddLine("Klick: benutzen", 0.2, 1, 0.2)
 		GameTooltip:Show()
 	end)
-	it:SetScript("OnLeave", function() GameTooltip:Hide(); if not frame:IsMouseOver() then ground(0.35) end end)
+	it:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	it:Hide()
 	b.item = it
 	rows[i] = b
@@ -333,49 +414,92 @@ local function setItem(b, e)
 		it.count:SetText(n > 1 and n or "")
 		itemCooldown(it)
 		it:Show()
-		b.icon:Hide()
 	else
 		it.itemId = nil
 		it:Hide()
-		b.icon:Show()
 	end
 end
 
--- textOnly (in combat): the texts only - no height, no item button (the rows hold secure buttons then)
+-- the POI circle: "?" ready to turn in, "…" in progress; the quest of the current step in the super-tracked look
+local function setPoi(b, e, g)
+	local p = b.poi
+	local sel = g.key == "now"
+	local okBg = atlas(p.bg, sel and "UI-QuestPoi-QuestNumber-SuperTracked" or "UI-QuestPoi-QuestNumber", true)
+	local okIc = atlas(p.icon, e.done and "UI-QuestIcon-TurnIn-Normal" or (sel and "Quest-In-Progress-Icon-Brown" or "Quest-In-Progress-Icon-yellow"), true)
+	if not (okBg and okIc) then
+		p.bg:SetTexture(nil)
+		p.icon:SetTexture(e.done and ICON.done or ICON.open); p.icon:SetSize(16, 16)
+	end
+	local dim = g.key == "free" or g.key == "group"
+	p.bg:SetDesaturated(dim); p.icon:SetDesaturated(dim)
+end
+
+-- the lines under the title: the objectives (done ones grey with the check), or where a finished quest goes
+local function rowLines(e)
+	local out = {}
+	if e.done then
+		local fmt = ns.GuideAPI and ns.GuideAPI.fmtTime
+		if e.later then
+			out[1] = { text = ("Später abgeben%s%s"):format(e.npc and (" bei " .. e.npc) or "",
+				(fmt and (e.turnIn or 0) > 0) and (" · in ca. " .. fmt(e.turnIn)) or "") }
+		else
+			out[1] = { text = e.npc and ("Abgabe bei " .. e.npc) or (rawget(_G, "QUEST_WATCH_QUEST_READY") or "Bereit zur Abgabe") }
+		end
+		return out
+	end
+	for _, o in ipairs(e.objs) do
+		local t = type(o.text) == "string" and o.text or ""
+		if t ~= "" then out[#out + 1] = { text = t, done = o.finished and true or false } end
+	end
+	return out
+end
+
+-- textOnly (in combat): the texts only - no height, no item button, no new lines (the rows hold secure buttons then)
 local function fillRow(b, e, g, textOnly)
 	b.e, b.g = e, g
-	b.dim = g.key == "free" or g.key == "group"
-	if not textOnly then local ok = pcall(setItem, b, e); if not ok then b.item:Hide(); b.icon:Show() end end
-	b.icon:SetTexture(iconOf(e))
-	b.icon:SetDesaturated(b.dim)
+	if not textOnly then local ok = pcall(setItem, b, e); if not ok then b.item:Hide() end end
+	setPoi(b, e, g)
 	b.clock:SetShown(e.later and true or false)
-	b.title:SetText(levelText(e.level) .. e.title)
-	local c = b.dim and 0.6 or 1
-	b.title:SetTextColor(c, c, c)
-	local open = {}
-	for _, o in ipairs(e.objs) do if not o.finished then open[#open + 1] = o end end
-	local sub = {}
-	if e.done then
-		b.right:SetText(e.npc and ("|cffffd100" .. e.npc .. "|r") or "|cff33cc59fertig|r")
-	elseif #open == 1 and g.key ~= "now" then
-		b.right:SetText(count(open[1]) or "")
-	else
-		b.right:SetText("")
-		for k, o in ipairs(open) do
-			if k > 3 then sub[#sub + 1] = ("… %d weitere"):format(#open - 3); break end
-			local n = count(o)
-			sub[#sub + 1] = objName(o) .. (n and ("  |cffffffff" .. n .. "|r") or "")
+	local tw = W - 4 - TX - (b.item:IsShown() and 32 or 4)
+	if not textOnly then b.title:SetWidth(tw) end
+	b.title:SetText(trackerTitle(e.q, e.title, e.level))
+	titleColor(b, b:IsMouseOver())
+	local list = rowLines(e)
+	if textOnly then
+		-- (only the lines laid out: their texts and colours follow)
+		for k, l in ipairs(b.lines) do
+			if l.text:IsShown() and list[k] then
+				l.text:SetText(list[k].text); l.done = list[k].done
+				l.check:SetShown(l.done and true or false); l.dash:SetAlpha(l.done and 0 or 1)
+				lineColor(l, false)
+			end
 		end
+		return b.height or 0
 	end
-	-- the right text takes what it needs; the title the rest
-	b.right:SetWidth(0)
-	local rw = (b.right.GetUnboundedStringWidth and b.right:GetUnboundedStringWidth()) or b.right:GetStringWidth() or 0
-	b.right:SetWidth(math.min(140, rw + 2))
-	b.sub:SetText(table.concat(sub, "\n"))
-	b.sub:SetShown(#sub > 0)
-	local h = 18 + (#sub > 0 and (#sub * 13 + 1) or 0)
-	if not textOnly then b:SetHeight(h) end
-	return h
+	local y = math.max(b.title:GetStringHeight() or 12, 12)
+	for k, item in ipairs(list) do
+		local l = lineOf(b, k)
+		y = y + LINE_GAP
+		l.dash:ClearAllPoints()
+		l.dash:SetPoint("TOPLEFT", b, "TOPLEFT", TX, -y)
+		l.text:SetWidth(W - 4 - TX - (l.dash:GetStringWidth() or 8) - 4)
+		l.text:SetText(item.text)
+		l.done = item.done
+		-- (a done objective: the dash hidden, its room kept - OBJECTIVE_DASH_STYLE_HIDE - and the check left of it)
+		l.dash:SetAlpha(item.done and 0 or 1)
+		l.check:SetShown(item.done and true or false)
+		lineColor(l, false)
+		l.dash:Show(); l.text:Show()
+		y = y + math.max(l.text:GetStringHeight() or 12, 12)
+	end
+	for k = #list + 1, #b.lines do
+		local l = b.lines[k]
+		l.dash:Hide(); l.text:Hide(); l.check:Hide()
+	end
+	if b.item:IsShown() then y = math.max(y, 26) end
+	b.height = math.floor(y + 0.5)
+	b:SetHeight(b.height)
+	return b.height
 end
 
 -- the step block ----------------------------------------------------------------------------------------------------
@@ -411,30 +535,27 @@ local function newNav()
 		return t
 	end
 	-- top line: what to do (gold, small) and the way still to go (white, right)
-	n.dist = n:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	n.dist = n:CreateFontString(nil, "OVERLAY", font("ObjectiveTrackerLineFont", "GameFontHighlightSmall"))
 	n.dist:SetPoint("TOPRIGHT", 0, 0); n.dist:SetJustifyH("RIGHT")
-	n.head = fs("GameFontNormalSmall", 0, false)
+	n.head = fs(font("ObjectiveTrackerLineFont", "GameFontNormalSmall"), 0, false)
+	n.head:SetTextColor(1, 0.82, 0)
 	n.head:SetPoint("RIGHT", n.dist, "LEFT", -6, 0)
-	-- the quest: like the tracker's quest titles
-	n.name = fs("GameFontNormal", 0)
+	-- the quest: like the tracker's quest titles (gold), the rest as its objective lines (0.8 grey)
+	n.name = fs(font("ObjectiveTrackerLineFont", "GameFontNormal"), 0)
+	do local c = rawget(_G, "OBJECTIVE_TRACKER_BLOCK_HEADER_COLOR"); if c then n.name:SetTextColor(c.r, c.g, c.b) else n.name:SetTextColor(1, 0.82, 0) end end
 	if n.name.SetMaxLines then n.name:SetMaxLines(2) end
-	n.who = fs("GameFontHighlightSmall", 0, false)
-	n.who:SetTextColor(0.8, 0.8, 0.8)
-	n.objs = fs("GameFontHighlightSmall", 10)
-	if n.objs.SetSpacing then n.objs:SetSpacing(2) end
+	n.who = fs(font("ObjectiveTrackerLineFont", "GameFontHighlightSmall"), 0, false)
+	n.who:SetTextColor(C_NORMAL[1], C_NORMAL[2], C_NORMAL[3])
+	n.objs = fs(font("ObjectiveTrackerLineFont", "GameFontHighlightSmall"), 0)
+	n.objs:SetTextColor(C_NORMAL[1], C_NORMAL[2], C_NORMAL[3])
+	if n.objs.SetSpacing then n.objs:SetSpacing(LINE_GAP) end
 	n.npc = fs("GameFontDisableSmall", 0, false)
 	n.npc:SetWidth(W - 16 - 96)
 	n.hint = fs("GameFontRedSmall", 0)
-	-- the NPC portrait: a model in a thin tooltip border (a 3D model cannot be masked round)
-	local pf = CreateFrame("Frame", nil, n, "BackdropTemplate")
+	-- the NPC portrait: the model on the scene, no frame (the tracker has no ground either)
+	local pf = CreateFrame("Frame", nil, n)
 	pf:SetSize(PORT, PORT)
 	pf:SetPoint("TOPLEFT", 0, 0)
-	if pf.SetBackdrop then
-		pf:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			edgeSize = 10, insets = { left = 2, right = 2, top = 2, bottom = 2 } })
-		pf:SetBackdropColor(0, 0, 0, 0.5)
-		pf:SetBackdropBorderColor(0.6, 0.6, 0.6, 0.9)
-	end
 	pf.model = CreateFrame("PlayerModel", nil, pf)
 	pf.model:SetPoint("TOPLEFT", 2, -2)
 	pf.model:SetPoint("BOTTOMRIGHT", -2, 2)
@@ -467,14 +588,13 @@ local function newNav()
 	n.rateBtn:SetScript("OnLeave", function() rt:SetTextColor(0.5, 0.5, 0.5) end)
 	n.rateBtn:SetScript("OnClick", function(self) if ns.GuideNav then ns.GuideNav.rate(self) end end)
 	n:SetScript("OnEnter", function(self)
-		ground(0.6)
 		if not (self.q and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(self.q)) then return end
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 		GameTooltip:AddLine(C_QuestLog.GetTitleForQuestID(self.q) or tostring(self.q), 1, 1, 1)
-		GameTooltip:AddLine("Klick: Details auf der Karte", 0.5, 0.5, 0.5)
+		GameTooltip:AddLine("Klick: im Questlog öffnen", 0.5, 0.5, 0.5)
 		GameTooltip:Show()
 	end)
-	n:SetScript("OnLeave", function() GameTooltip:Hide(); if not frame:IsMouseOver() then ground(0.35) end end)
+	n:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	n:SetScript("OnClick", function(self)
 		local q = self.q
 		if q then openQuest(q) end
@@ -573,7 +693,7 @@ local function fillNav(v, textOnly)
 end
 
 local function countText(total)
-	return ("Quests  |cffffffff%d|r / %d"):format(total, (C_QuestLog.GetMaxNumQuestsCanAccept and C_QuestLog.GetMaxNumQuestsCanAccept()) or 25)
+	return ("Quests  %d/%d"):format(total, (C_QuestLog.GetMaxNumQuestsCanAccept and C_QuestLog.GetMaxNumQuestsCanAccept()) or 25)
 end
 
 -- in combat: the rows hold secure item buttons, so nothing may move, grow, show or hide - only the shown rows'
@@ -621,18 +741,20 @@ refresh = function()
 				hi = hi + 1
 				local h = heads[hi] or newHead(hi)
 				h.g = g
-				h.text:SetText(step and g.title:upper() or ("%s  |cff8a8a8a%d|r"):format(g.title:upper(), #list))
-				h.sign:SetTexture(folded(g) and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+				-- (a folded group says how many quests it holds)
+				h.text:SetText((folded(g) and not step) and ("%s |cff8a8a8a(%d)|r"):format(g.title, #list) or g.title)
+				setFoldSign(h.sign, folded(g))
 				h:ClearAllPoints()
-				h:SetPoint("TOPLEFT", 8, y)
+				if hi > 1 then y = y - BLOCK_GAP end   -- (the tracker's moduleSpacing)
+				h:SetPoint("TOPLEFT", 0, y)
 				h:Show()
-				y = y - 20
+				y = y - HEAD_H
 				if step and not folded(g) then
 					local nh = fillNav(view)
 					nav:ClearAllPoints()
-					nav:SetPoint("TOPLEFT", 8, y)
+					nav:SetPoint("TOPLEFT", 8, y - FROM_HEAD)
 					nav:Show()
-					y = y - nh - 6
+					y = y - FROM_HEAD - nh
 				end
 				if not folded(g) then
 					for _, e in ipairs(list) do
@@ -640,16 +762,17 @@ refresh = function()
 						local r = rows[ri] or newRow(ri)
 						local rh = fillRow(r, e, g)
 						r:ClearAllPoints()
-						r:SetPoint("TOPLEFT", 8, y)
+						-- (10 under the header to the first quest, 10 between quests - the tracker's two offsets are the same)
+						y = y - BLOCK_GAP
+						r:SetPoint("TOPLEFT", 0, y)
 						r:Show()
-						y = y - rh - 3
+						y = y - rh
 					end
 				end
-				y = y - 4
 			end
 		end
 	end
-	local full = -y
+	local full = -y + 4
 	local view = math.min(full, MAX_H)
 	frame.content:SetHeight(math.max(full, 1))
 	frame.scroll:SetShown(not frame.collapsed)
@@ -657,7 +780,7 @@ refresh = function()
 	frame.maxScroll = math.max(0, full - view)
 	frame.scroll:SetVerticalScroll(math.min(frame.scroll:GetVerticalScroll(), frame.maxScroll))
 	frame.updateThumb()
-	frame:SetHeight(frame.collapsed and 26 or (view + 34))
+	frame:SetHeight(frame.collapsed and TOP_H or (view + MOD_TOP))
 end
 
 local pending = false
@@ -679,50 +802,76 @@ local function later()
 end
 
 local function build()
-	frame = CreateFrame("Frame", "M4LGQuestList", UIParent, "BackdropTemplate")
+	-- no ground (as the tracker): the frame itself takes no mouse - the header bar moves it, the rows take their clicks
+	frame = CreateFrame("Frame", "M4LGQuestList", UIParent)
 	frame:SetSize(W, 60)
 	frame:SetFrameStrata("LOW")
-	frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
-	frame:SetBackdropColor(0, 0, 0, 0.35)
 	frame:SetClampedToScreen(true)
-	frame:EnableMouse(true); frame:SetMovable(true); frame:RegisterForDrag("LeftButton")
-	frame:SetScript("OnEnter", function() ground(0.6) end)
-	frame:SetScript("OnLeave", function(self) if not self:IsMouseOver() then ground(0.35) end end)
-	frame:SetScript("OnDragStart", function(self) if not InCombatLockdown() then self:StartMoving() end end)
-	frame:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		-- kept by its top right corner (03.12.2026: wider, a list kept by its left edge ran off the screen's right side)
-		local r, t = self:GetRight(), self:GetTop()
-		if r and t then
-			self:ClearAllPoints(); self:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t)
-			db().point = { r, t, "right" }
-		end
-	end)
+	frame:SetMovable(true)
 	local p = db().point
 	if p and p[3] == "right" then frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", p[1], p[2])
 	elseif p then   -- an old place (its left edge at 300 px wide): the same right edge
 		frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", p[1] + 300, p[2]); db().point = { p[1] + 300, p[2], "right" }
 	else frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -40, -250) end
-	frame.count = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	frame.count:SetPoint("TOPLEFT", 10, -8)
-	-- fold all (the window's own minus / plus, top right)
-	local fold = CreateFrame("Button", nil, frame)
-	fold:SetSize(14, 14)
-	fold:SetPoint("TOPRIGHT", -8, -7)
-	local function sign() fold:SetNormalTexture(frame.collapsed and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up") end
-	fold:SetHighlightTexture("Interface\\Buttons\\UI-PlusButton-Hilight", "ADD")
+	-- the header bar: the tracker's "All Objectives" bar with "Quests 18/40" and the red collapse-all button
+	local top = CreateFrame("Frame", nil, frame)
+	top:SetPoint("TOPLEFT"); top:SetPoint("TOPRIGHT")
+	top:SetHeight(TOP_H)
+	top:EnableMouse(true); top:RegisterForDrag("LeftButton")
+	top:SetScript("OnDragStart", function() if not InCombatLockdown() then frame:StartMoving() end end)
+	top:SetScript("OnDragStop", function()
+		frame:StopMovingOrSizing()
+		-- kept by its top right corner (03.12.2026: wider, a list kept by its left edge ran off the screen's right side)
+		local r, t = frame:GetRight(), frame:GetTop()
+		if r and t then
+			frame:ClearAllPoints(); frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t)
+			db().point = { r, t, "right" }
+		end
+	end)
+	top.bg = top:CreateTexture(nil, "BACKGROUND")
+	top.bg:SetPoint("LEFT"); top.bg:SetPoint("RIGHT")
+	if atlas(top.bg, "ui-questtracker-primary-objective-header", false) then
+		top.bg:SetHeight(atlasHeight("ui-questtracker-primary-objective-header", TOP_H))
+		top.bg:SetPoint("CENTER")
+	else
+		top.bg:SetColorTexture(1, 0.82, 0, 0.4); top.bg:ClearAllPoints()
+		top.bg:SetPoint("BOTTOMLEFT", 0, 2); top.bg:SetPoint("BOTTOMRIGHT", 0, 2); top.bg:SetHeight(1)
+	end
+	frame.top = top
+	frame.count = top:CreateFontString(nil, "ARTWORK", font("ObjectiveTrackerHeaderFont", "GameFontNormalMed1"))
+	frame.count:SetPoint("LEFT", TEXT_X, 0)
+	frame.count:SetTextColor(1, 0.82, 0)
+	-- fold all: the tracker's red button (minus / plus)
+	local fold = CreateFrame("Button", nil, top)
+	fold:SetSize(18, 19)
+	fold:SetPoint("RIGHT", -1, 0)
+	fold:SetNormalTexture("Interface\\Buttons\\UI-MinusButton-Up")
+	fold:SetPushedTexture("Interface\\Buttons\\UI-MinusButton-Down")
+	local hl = fold:CreateTexture(nil, "HIGHLIGHT")
+	if atlas(hl, "ui-questtrackerbutton-red-highlight", true) then hl:SetBlendMode("ADD"); hl:SetPoint("CENTER")
+	else hl:SetTexture("Interface\\Buttons\\UI-PlusButton-Hilight"); hl:SetBlendMode("ADD"); hl:SetAllPoints() end
+	local function sign()
+		local key = frame.collapsed and "expand" or "collapse"
+		local n, pt = fold:GetNormalTexture(), fold:GetPushedTexture()
+		if n and atlas(n, "ui-questtrackerbutton-" .. key .. "-all", true) then
+			if pt then atlas(pt, "ui-questtrackerbutton-" .. key .. "-all-pressed", true) end
+		else
+			fold:SetNormalTexture(frame.collapsed and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+		end
+	end
 	frame.collapsed = db().collapsed and true or false
 	sign()
 	fold:SetScript("OnClick", function()
 		frame.collapsed = not frame.collapsed
 		db().collapsed = frame.collapsed
+		if PlaySound and SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON then PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) end
 		sign()
 		refresh()
 	end)
 	-- the scroll area: the rows live in frame.content; mouse wheel scrolls, a thin gold bar right shows where
 	local sf = CreateFrame("ScrollFrame", nil, frame)
-	sf:SetPoint("TOPLEFT", 0, -28)
-	sf:SetPoint("TOPRIGHT", 0, -28)
+	sf:SetPoint("TOPLEFT", 0, -MOD_TOP)
+	sf:SetPoint("TOPRIGHT", 0, -MOD_TOP)
 	sf:SetHeight(1)
 	local content = CreateFrame("Frame", nil, sf)
 	content:SetSize(W, 1)

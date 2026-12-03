@@ -1221,7 +1221,7 @@ local LAYOUT = { { "name", 4 }, { "who", 3 }, { "next", 4 }, { "objs", 6 }, { "n
 local DLAYOUT = { { "timing", 0 }, { "rest", 2 }, { "xp", 2 }, { "stamp", 2 }, { "raw", 6 } }
 relayout = function()
 	if not win then return end
-	local h, prev = 10 + math.max(win.head:GetStringHeight() or 12, win.dist:GetStringHeight() or 0), win.head
+	local h, prev = win.topH + 6, win.top
 	for _, e in ipairs(LAYOUT) do
 		local key, gap = e[1], e[2]
 		local el = win[key]
@@ -1261,15 +1261,12 @@ relayout = function()
 end
 
 local function build()
-	win = CreateFrame("Frame", "M4LGGuideFrame", UIParent, "BackdropTemplate")
+	-- no ground (03.12.2026: like Forever's objective tracker under it - "total nativ"): the tracker's header bar on
+	-- top with what to do and the way to go, the quest like a tracker entry under it
+	win = CreateFrame("Frame", "M4LGGuideFrame", UIParent)
 	win:SetSize(WIN_W, 140)
 	win:SetFrameStrata("MEDIUM")
-	win:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
-	win:SetBackdropColor(0, 0, 0, 0.35)
-	-- (the portrait left of it shares the ground)
-	local function ground(a) win:SetBackdropColor(0, 0, 0, a); if win.portrait then win.portrait:SetBackdropColor(0, 0, 0, a) end end
-	win:SetScript("OnEnter", function() ground(0.6) end)
-	win:SetScript("OnLeave", function(self) if not self:IsMouseOver() then ground(0.35) end end)
+	win.topH = 32   -- (the tracker's header bar, QuestList.lua TOP_H)
 	-- a click on the window opens the quest log at the step's quest (03.12.2026: "wenn ich auf die Headline drücke,
 	-- kommt nicht der Questlog"); its buttons keep their own clicks
 	win:SetScript("OnMouseUp", function(self, button)
@@ -1302,18 +1299,38 @@ local function build()
 		t:SetJustifyH("LEFT"); t:SetWidth(WIN_W - 24); t:SetWordWrap(wrap ~= false)
 		return t
 	end
-	-- top: the step's kind and number (small, gold) left, the way still to go (big) right
-	win.head = fs("GameFontNormalSmall", false)
-	win.head:SetPoint("TOPLEFT", 12, -12); win.head:SetWidth(WIN_W - 110)
-	win.dist = win:CreateFontString(nil, "OVERLAY", fontOr("GameFontHighlightLarge", "GameFontHighlight"))
-	win.dist:SetPoint("TOPRIGHT", -28, -9); win.dist:SetJustifyH("RIGHT")
-	-- the quest (big, white, up to two lines), its objectives, then small and dim what else helps
-	win.name = fs(fontOr("GameFontHighlightMedium", "GameFontHighlight"))
+	-- top: the tracker's header bar (ui-questtracker-primary-objective-header; over the portrait's column too) with
+	-- what to do left and the way still to go right, both in the tracker's header font
+	local bar = win:CreateTexture(nil, "BACKGROUND")
+	bar:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, 0)
+	bar:SetPoint("LEFT", win, "LEFT", 0, 0)
+	bar:SetHeight(win.topH)
+	if not (ns.TrackerAtlas and ns.TrackerAtlas(bar, "ui-questtracker-primary-objective-header", false)) then
+		bar:SetColorTexture(1, 0.82, 0, 0.4); bar:SetHeight(1)
+		bar:ClearAllPoints(); bar:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, -win.topH + 3); bar:SetPoint("LEFT", win, "LEFT", 0, 0)
+	end
+	win.bar = bar
+	win.head = fs(fontOr("ObjectiveTrackerHeaderFont", "GameFontNormal"), false)
+	win.head:SetTextColor(1, 0.82, 0)
+	win.head:SetPoint("LEFT", bar, "LEFT", 14, 0); win.head:SetPoint("TOP", win, "TOP", 0, -9)
+	win.head:SetPoint("RIGHT", win, "RIGHT", -110, 0)
+	win.dist = win:CreateFontString(nil, "OVERLAY", fontOr("ObjectiveTrackerHeaderFont", "GameFontHighlight"))
+	win.dist:SetPoint("TOPRIGHT", -24, -9); win.dist:SetJustifyH("RIGHT")
+	win.dist:SetTextColor(1, 1, 1)
+	-- (the first line under the bar hangs here)
+	win.top = win:CreateTexture(nil, "ARTWORK")
+	win.top:SetSize(1, 1); win.top:SetPoint("TOPLEFT", 12, -win.topH - 5)
+	-- the quest like a tracker entry (gold title, up to two lines), its objectives as the tracker's lines (0.8 grey),
+	-- then small and dim what else helps
+	win.name = fs(fontOr("ObjectiveTrackerLineFont", "GameFontNormal"))
+	do local c = rawget(_G, "OBJECTIVE_TRACKER_BLOCK_HEADER_COLOR"); if c then win.name:SetTextColor(c.r, c.g, c.b) else win.name:SetTextColor(1, 0.82, 0) end end
 	if win.name.SetMaxLines then win.name:SetMaxLines(2) end
-	-- the NPC the step is about: gold, normal size, right under the quest
-	win.who = fs("GameFontNormal", false)
-	win.objs = fs("GameFontHighlightSmall")
-	if win.objs.SetSpacing then win.objs:SetSpacing(2) end
+	-- the NPC the step is about: a tracker line right under the quest
+	win.who = fs(fontOr("ObjectiveTrackerLineFont", "GameFontHighlight"), false)
+	win.who:SetTextColor(0.8, 0.8, 0.8)
+	win.objs = fs(fontOr("ObjectiveTrackerLineFont", "GameFontHighlight"))
+	win.objs:SetTextColor(0.8, 0.8, 0.8)
+	if win.objs.SetSpacing then win.objs:SetSpacing(4) end
 	win.npc = fs("GameFontDisableSmall")
 	win.rule = win:CreateTexture(nil, "ARTWORK")
 	win.rule:SetColorTexture(1, 0.82, 0, 0.2); win.rule:SetSize(WIN_W - 24, 1); win.rule:Hide()   -- (not laid out any more)
@@ -1364,8 +1381,20 @@ local function build()
 	-- arrival and the distance to go. SHOW_ARROW = true brings it back.
 	if not SHOW_ARROW then win.arrow.Show = win.arrow.Hide end
 
-	local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
-	close:SetPoint("TOPRIGHT", 3, 3); close:SetScale(0.7)
+	-- close: a small grey X at the bar's right end (the big red panel X did not fit the tracker's look)
+	local close = CreateFrame("Button", nil, win)
+	close:SetSize(14, 14); close:SetPoint("RIGHT", bar, "RIGHT", -4, 0); close:SetPoint("TOP", win, "TOP", 0, -9)
+	close:SetNormalTexture("Interface\\Buttons\\UI-StopButton")
+	close:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+	close:SetAlpha(0.7)
+	close:SetScript("OnEnter", function(self)
+		self:SetAlpha(1)
+		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+		GameTooltip:AddLine("Navi ausblenden", 1, 1, 1)
+		GameTooltip:AddLine("/m4lg zeigt es wieder", 0.6, 0.6, 0.6)
+		GameTooltip:Show()
+	end)
+	close:SetScript("OnLeave", function(self) self:SetAlpha(0.7); GameTooltip:Hide() end)
 	close:SetScript("OnClick", function() G.shown = false; win:Hide(); win.driver:Hide() end)
 	-- back / on: the spellbook's page arrows, small, bottom right
 	local function arrowBtn(dir, x, fn)
@@ -1406,12 +1435,11 @@ local function build()
 	-- the NPC of the step as an animated portrait left of the window (like ElvUI's unit portraits, 29.11.2026):
 	-- head and shoulders; joined to the window without a gap or border, as tall as the window, on the window's own ground
 	-- (29.11.2026); shown only with an NPC id (accept / turn-in, or on the way to one)
-	local pf = CreateFrame("Frame", nil, win, "BackdropTemplate")
+	-- (03.12.2026: under the header bar, on the scene - no ground)
+	local pf = CreateFrame("Frame", nil, win)
 	pf:SetWidth(PORTRAIT)
-	pf:SetPoint("TOPRIGHT", win, "TOPLEFT", 0, 0)
+	pf:SetPoint("TOPRIGHT", win, "TOPLEFT", 0, -win.topH - 2)
 	pf:SetPoint("BOTTOMRIGHT", win, "BOTTOMLEFT", 0, 0)
-	pf:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
-	pf:SetBackdropColor(0, 0, 0, 0.35)
 	local pm = CreateFrame("PlayerModel", nil, pf)
 	pm:SetAllPoints()
 	pf.model = pm
@@ -1701,9 +1729,12 @@ showPortrait = function(id)
 		-- docked without an NPC: the window takes the portrait's column - its text starts at the list's left edge
 		pf:Hide()
 		win:SetWidth(win.docked and WIN_W + PORTRAIT or WIN_W)
+		if win.bar then win.bar:SetPoint("LEFT", win, "LEFT", 0, 0) end
 		return
 	end
 	win:SetWidth(WIN_W)
+	-- (the header bar over the portrait's column too)
+	if win.bar then win.bar:SetPoint("LEFT", win, "LEFT", -PORTRAIT, 0) end
 	local m = pf.model
 	local empty = not (m.GetModelFileID and m:GetModelFileID())
 	if pf.id ~= id or (empty and GetTime() - (pf.at or 0) > 2) then
@@ -2111,7 +2142,7 @@ fill = function()
 	win.head:SetText(head)
 	-- the item line below says it (02.12.2026: "(startet mit einem Gegenstand) kann weg")
 	name = name:gsub("%s*%(startet mit einem Gegenstand%)", "")
-	win.name:SetText(s.k == "fly" and (qicon .. (s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (qicon .. name))
+	win.name:SetText(s.k == "fly" and (qicon .. (s.from and (s.from .. " > ") or "nach ") .. (s.to or s.n or "?")) or (qicon .. ((s.q and ns.TrackerQuestTitle and ns.TrackerQuestTitle(s.q, name)) or name)))
 	-- the quest's own time (Recorder.lua: online while open, accept -> objectives done) where no NPC is shown
 	local qline = ""
 	if s.q and ns.QuestTime then
