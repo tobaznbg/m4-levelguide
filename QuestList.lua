@@ -18,7 +18,7 @@
 -- texts are the step window's (ns.GuideView, Guide.lua), which is hidden then unless the setting navWindow is on.
 local ADDON, ns = ...
 
-local W, MAX_H = 300, 480
+local W, MAX_H = 330, 480   -- (as wide as the navi window with its portrait, docked on top - Guide.lua WIN_W)
 local ICONS = "Interface\\AddOns\\m4-levelguide\\media\\icons\\"
 local ICON = {
 	done = "Interface\\GossipFrame\\ActiveQuestIcon", monster = ICONS .. "kill", item = ICONS .. "loot",
@@ -587,7 +587,8 @@ refresh = function()
 	local data, total = collect()
 	-- the guide's step: "Jetzt" holds it instead of its quest's row (also with an empty quest log - the first accept)
 	local view = ns.GuideView and ns.GuideView()
-	if view then data.now = {} end
+	-- (03.12.2026: the navi window over the list shows the step big - the list leaves out its "Jetzt")
+	if view or (ns.GuideNavShown and ns.GuideNavShown()) then data.now = {} end
 	if total == 0 and not view then frame:Hide(); return end
 	frame:Show()
 	frame.count:SetText(countText(total))

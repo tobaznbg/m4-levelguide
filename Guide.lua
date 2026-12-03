@@ -1212,7 +1212,7 @@ end
 -- big and white, its objectives like the tracker's (done ones grey), the rest small and dim; the height follows the
 -- content (empty lines take no room). The field names (win.head, name, objs, npc, next, timing, rest, xp, hint,
 -- dist, guideBtn) stay what the rest of the file writes to.
-local WIN_W = 300
+local WIN_W = 274   -- with the portrait (PORTRAIT) as wide as the quest list it docks on (QuestList.lua W 330)
 local PORTRAIT = 56   -- the NPC portrait left of the window (px)
 local function fontOr(name, fallback) return (rawget(_G, name) and name) or fallback end
 -- the next step right under the NPC (an arrow in front, no rule any more)
@@ -2186,6 +2186,7 @@ local function floating()
 	if not ns.Setting then return true end
 	return ns.Setting("navWindow") ~= false or ns.Setting("questList") == false
 end
+ns.GuideNavShown = function() return win and win:IsShown() and true or false end   -- (the list then leaves out its "Jetzt")
 ns.GuideDock = function()
 	if not win then return end
 	local ql = _G.M4LGQuestList
