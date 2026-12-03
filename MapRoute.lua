@@ -17,7 +17,8 @@ local AHEAD, MAX_QUADS = 40, 2500           -- steps drawn after the current one
 local prog = { path = nil, j = 2, draw = 2 }
 -- the straight line from the player to the way is no way, only a hint (03.12.2026: "die Linie sollte blau sein,
 -- damit man erkennt, dass das nur eine Hilfe ist - Luftlinie, kennt kein Terrain"): drawn blue
-local AIR = { 0.35, 0.75, 1 }   -- draw: where the drawn way starts (j, or the nearest point when far)
+local AIR = { 0.35, 0.75, 1 }
+local AIR_THIN = 0.35   -- its width against the way's (much thinner)   -- draw: where the drawn way starts (j, or the nearest point when far)
 local PROG_NEAR, PROG_AHEAD = 35, 80   -- yards to a path point that count as there; path points looked at ahead
 local FRAME_LEVEL = 2014                     -- Questie: paths 2015, icons from 2016 on
 local COLOR = {
@@ -371,7 +372,7 @@ local function draw()
 						-- the player to the way: straight, blue (AIR)
 						local x1, y1 = canvasXY(s.path[1], pp:GetXY())
 						local x2, y2 = canvasXY(s.path[1], s.path[j0], s.path[j0 + 1])
-						if x1 and x2 then quad(x1, y1, x2, y2, half * 1.6, AIR, 1) end
+						if x1 and x2 then quad(x1, y1, x2, y2, half * 1.6 * AIR_THIN, AIR, 1) end
 					end
 				end
 				polyline(path, cur and half * 1.6 or half, c, a, gap, cur and gold or nil, (not cur) and gold or nil)
@@ -530,7 +531,8 @@ local function miniSegment(x1, y1, x2, y2, r, c)
 	local t = miniLine(miniUsed)
 	-- to y-down coordinates from the top left corner, as the quad code wants them
 	local ax, ay, bx, by = r + x1, r - y1, r + x2, r - y2
-	local nx, ny = -(by - ay) / len * MINI_HALF, (bx - ax) / len * MINI_HALF
+	local hw = MINI_HALF * (c == AIR and AIR_THIN or 1)
+	local nx, ny = -(by - ay) / len * hw, (bx - ax) / len * hw
 	local slx, sly, srx, sry = ax + nx, ay + ny, ax - nx, ay - ny
 	local elx, ely, erx, ery = bx + nx, by + ny, bx - nx, by - ny
 	local minX, maxX = math.min(slx, srx, elx, erx), math.max(slx, srx, elx, erx)
