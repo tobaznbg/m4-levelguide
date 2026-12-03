@@ -227,7 +227,7 @@ local function newHead(i)
 	b:SetSize(W, 26)
 	b.bg = b:CreateTexture(nil, "BACKGROUND")
 	b.bg:SetPoint("LEFT"); b.bg:SetPoint("RIGHT")
-	if atlas(b.bg, "UI-QuestTracker-Secondary-Objective-Header", false) then
+	if false then   -- (03.12.2026: the stretched atlas bar looked odd - text and a thin gold line, as Forever's "Quests")
 		b.bg:SetHeight(atlasHeight("UI-QuestTracker-Secondary-Objective-Header", 26))
 	else
 		b.bg:SetColorTexture(1, 0.82, 0, 0.35); b.bg:ClearAllPoints()
@@ -440,7 +440,7 @@ local function rowLines(e)
 		local fmt = ns.GuideAPI and ns.GuideAPI.fmtTime
 		if e.later then
 			out[1] = { text = ("Später abgeben%s%s"):format(e.npc and (" bei " .. e.npc) or "",
-				(fmt and (e.turnIn or 0) > 0) and (" · in ca. " .. fmt(e.turnIn)) or "") }
+				"") }   -- (03.12.2026: no "in ca. 1 h 31 min" in the line; the tooltip has it)
 		else
 			out[1] = { text = e.npc and ("Abgabe bei " .. e.npc) or (rawget(_G, "QUEST_WATCH_QUEST_READY") or "Bereit zur Abgabe") }
 		end
@@ -829,7 +829,7 @@ local function build()
 	end)
 	top.bg = top:CreateTexture(nil, "BACKGROUND")
 	top.bg:SetPoint("LEFT"); top.bg:SetPoint("RIGHT")
-	if atlas(top.bg, "ui-questtracker-primary-objective-header", false) then
+	if false then   -- (03.12.2026: the stretched atlas bar looked odd - text and a thin gold line)
 		top.bg:SetHeight(atlasHeight("ui-questtracker-primary-objective-header", TOP_H))
 	else
 		top.bg:SetColorTexture(1, 0.82, 0, 0.4); top.bg:ClearAllPoints()

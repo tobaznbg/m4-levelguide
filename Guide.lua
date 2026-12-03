@@ -1305,7 +1305,7 @@ local function build()
 	bar:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, 0)
 	bar:SetPoint("TOPLEFT", win, "TOPLEFT", 0, 0)
 	bar:SetHeight(win.topH)
-	if not (ns.TrackerAtlas and ns.TrackerAtlas(bar, "ui-questtracker-primary-objective-header", false)) then
+	do   -- (03.12.2026: the stretched atlas bar looked odd - an empty bar with a thin gold line under it)
 		-- (no atlas: an empty bar with a thin gold line under it)
 		bar:SetColorTexture(0, 0, 0, 0)
 		local line = win:CreateTexture(nil, "BACKGROUND")
