@@ -477,6 +477,7 @@ local miniFrame, miniMask, miniIcon
 local miniLines, miniUsed = {}, 0
 local miniPath, miniDest = {}, nil   -- world points { cont, wx, wy } of the way; destination { cont, wx, wy, kind }
 local miniColor = COLOR.travel
+local miniPreview = false   -- the way shown is the next step's (this one has none): no blue line to it
 local lastMiniKey, lastPlace
 -- collecting: the places of the objects / mobs (step's pts) as dots - the next one (ns.spots.target, from
 -- Guide.lua) big and bright, lately visited ones grey; world points { cont, wx, wy, k }
@@ -589,6 +590,11 @@ local function buildMinimap()
 		end
 	end
 	miniColor = COLOR[w.k] or COLOR.travel
+	-- the next way while this step (an accept / turn-in at an NPC) is still to do: silver, a preview only - gold
+	-- made it look like the way to go now (03.12.2026: "ich bin zum Flügelreiter gerannt, obwohl ich noch eine
+	-- Quest annehmen sollte")
+	miniPreview = w ~= s
+	if miniPreview then miniColor = LATER_WAY end
 	-- an objective loop is not drawn (the game's quest areas show kill / collect places better): no line, and
 	-- no symbol in the middle of the area either
 	if not showLoop(w) then return end
@@ -606,7 +612,8 @@ local function buildMinimap()
 	end
 	-- the destination: where the shown way leads - a walk ends where the next step with a place happens; with no
 	-- way at all, this step's own place
-	local d = (w ~= s) and w or s
+	-- (a step with a place of its own keeps it as the destination: the next way is only a preview)
+	local d = (w ~= s and not (s.m and s.x)) and w or s
 	if d.k == "travel" then
 		local from = 0
 		for j = idx, #steps do if steps[j] == d then from = j break end end
@@ -730,7 +737,7 @@ local function placeMinimap()
 				end
 			end
 		end
-		if bx and bx * bx + by * by >= MINI_GAP * MINI_GAP then miniSegment(0, 0, bx, by, r, AIR) end
+		if bx and not miniPreview and bx * bx + by * by >= MINI_GAP * MINI_GAP then miniSegment(0, 0, bx, by, r, AIR) end
 		-- the destination's symbol, on the edge when out of range
 		if miniDest and miniDest[1] == pc then
 			local x, y = screen(miniDest)
