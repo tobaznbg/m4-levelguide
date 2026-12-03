@@ -1230,12 +1230,14 @@ relayout = function()
 	if G and G.navCollapsed then   -- folded: only the bar (what to do, how far), as wide as the list under it
 		for _, e in ipairs(LAYOUT) do win[e[1]]:Hide() end
 		if win.portrait then win.portrait:Hide() end
+		if win.foot then win.foot:Hide() end   -- (03.12.2026: "Plan: 13 min länger gebraucht" lay over the list's line)
 		win:SetWidth(win.docked and WIN_W + PORTRAIT or WIN_W)
 		win:SetHeight(win.topH + 4)
 		if win.close and win.close.sign then win.close.sign() end
 		return
 	end
 	local h, prev = win.topH + 6, win.top
+	if win.foot then win.foot:Show() end
 	for _, e in ipairs(LAYOUT) do
 		local key, gap = e[1], e[2]
 		local el = win[key]
@@ -2158,8 +2160,8 @@ fill = function()
 	end
 	local s = steps[shownIdx()]
 	if not s then
-		win.head:SetText(("Schritt %d/%d"):format(#steps, #steps))
-		win.name:SetText(plan.kind == "dungeon" and ("Guide fertig – " .. tostring(plan.dungeon or "Dungeon") .. " kann kommen") or "Plan fertig")
+		win.head:SetText("Plan abgeschlossen")   -- (03.12.2026: was "Schritt 13/13")
+		win.name:SetText(plan.kind == "dungeon" and ("Guide fertig – " .. tostring(plan.dungeon or "Dungeon") .. " kann kommen") or "Zeit für einen neuen Plan")
 		win.npc:SetText(goalText() .. "Plan vom " .. planStamp())
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText("")
 		win.who:SetText(""); win.stamp:SetText(""); win.raw:SetText("")
