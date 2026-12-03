@@ -14,7 +14,7 @@ local AHEAD, MAX_QUADS = 40, 2500           -- steps drawn after the current one
 -- how far the player is along the shown way (03.12.2026, Tobias: the way is drawn from the player, not from where the
 -- step before ended - loops one does not walk were drawn): the index into the way's path of the point the player
 -- last came near; it only moves forward. Minimap and world map draw the way from the player to that point on.
-local prog = { path = nil, j = 2 }
+local prog = { path = nil, j = 2, draw = 2 }   -- draw: where the drawn way starts (j, or the nearest point when far)
 local PROG_NEAR, PROG_AHEAD = 35, 80   -- yards to a path point that count as there; path points looked at ahead
 local FRAME_LEVEL = 2014                     -- Questie: paths 2015, icons from 2016 on
 local COLOR = {
@@ -364,7 +364,7 @@ local function draw()
 					if pp then
 						local ux, uy = pp:GetXY()
 						path = { s.path[1], ux, uy }
-						for j = prog.j, #s.path - 1, 2 do path[#path + 1] = s.path[j]; path[#path + 1] = s.path[j + 1] end
+						for j = prog.draw or prog.j, #s.path - 1, 2 do path[#path + 1] = s.path[j]; path[#path + 1] = s.path[j + 1] end
 					end
 				end
 				polyline(path, cur and half * 1.6 or half, c, a, gap, cur and gold or nil, (not cur) and gold or nil)
@@ -579,7 +579,7 @@ local function buildMinimap()
 	-- an objective loop is not drawn (the game's quest areas show kill / collect places better): no line, and
 	-- no symbol in the middle of the area either
 	if not showLoop(w) then return end
-	if prog.path ~= w.path then prog.path, prog.j = w.path, 2 end
+	if prog.path ~= w.path then prog.path, prog.j, prog.draw = w.path, 2, 2 end
 	if w.path and w.path[1] then
 		local m, lx, ly = w.path[1], nil, nil
 		for j = 2, #w.path - 1, 2 do
@@ -686,21 +686,25 @@ local function placeMinimap()
 		end
 		-- the player's progress along the way: the nearest way point ahead within PROG_NEAR yards
 		local best, bestD, seen = nil, PROG_NEAR * PROG_NEAR, 0
+		local any, anyD = nil, math.huge   -- the nearest point ahead anywhere (the player far from the way)
 		for _, pt in ipairs(miniPath) do
 			if pt[1] == pc and pt[4] >= prog.j then
 				local d = (pt[2] - px) ^ 2 + (pt[3] - py) ^ 2
-				if d < bestD then best, bestD = pt[4], d end
+				if seen < PROG_AHEAD and d < bestD then best, bestD = pt[4], d end
+				if d < anyD then any, anyD = pt[4], d end
 				seen = seen + 1
-				if seen >= PROG_AHEAD then break end
 			end
 		end
 		if best then prog.j = best end
+		-- far from the way (03.12.2026: dead at the graveyard, the line ran to the way's start and the whole loop):
+		-- the line goes to the way's nearest point, the progress stays
+		prog.draw = best or any or prog.j
 		-- the way from the player on: pieces at least MINI_GAP pixels long, only near the visible circle (the mask
 		-- cuts the rest)
 		local lx, ly, lin = 0, 0, true
 		local near = (r * 1.3) ^ 2
 		for _, pt in ipairs(miniPath) do
-			if pt[1] == pc and pt[4] >= prog.j then
+			if pt[1] == pc and pt[4] >= prog.draw then
 				local x, y = screen(pt)
 				local inside = x * x + y * y <= near
 				if not lx then
