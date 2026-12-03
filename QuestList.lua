@@ -643,6 +643,39 @@ local function fillRow(b, e, g, textOnly)
 end
 
 -- the step block ----------------------------------------------------------------------------------------------------
+-- each line of text cut with "..." to fit width, so no line wraps (03.12.2026: "Knochen von Tyaeha Dunkelschwur: 0/1"
+-- took two lines; a non-wrapping font string showed only the first objective)
+local measure
+local function fitLines(el, text, width)
+	if not text or text == "" or not width or width <= 0 then return text end
+	if not measure then
+		measure = UIParent:CreateFontString(nil, "BACKGROUND")
+		measure:SetPoint("TOPLEFT", UIParent, "BOTTOMRIGHT", 100, -100); measure:SetAlpha(0); measure:SetWordWrap(false)
+	end
+	local f, sz, fl = el:GetFont()
+	if f then measure:SetFont(f, sz, fl or "") else measure:SetFontObject(el:GetFontObject()) end
+	local function w(t)
+		measure:SetText(t)
+		return (measure.GetUnboundedStringWidth and measure:GetUnboundedStringWidth()) or measure:GetStringWidth() or 0
+	end
+	local out = {}
+	for line in (text .. "\n"):gmatch("(.-)\n") do
+		if w(line) > width then
+			local body, tail = line:match("^(.-)(|r)$")
+			body, tail = body or line, tail or ""
+			local chars = {}
+			for ch in body:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+			local lo, hi = 0, #chars
+			while lo < hi do
+				local mid = math.floor((lo + hi + 1) / 2)
+				if w(table.concat(chars, "", 1, mid) .. "..." .. tail) <= width then lo = mid else hi = mid - 1 end
+			end
+			line = table.concat(chars, "", 1, lo) .. "..." .. tail
+		end
+		out[#out + 1] = line
+	end
+	return table.concat(out, "\n")
+end
 local NAV_ORDER = { { "head", 0 }, { "name", 3 }, { "who", 2 }, { "objs", 4 }, { "npc", 4 }, { "hint", 3 } }
 local PORT, PORT_GAP = 64, 8   -- the NPC portrait left of the block (px), and the room to the text
 local function portraitOn() return not ns.Setting or ns.Setting("navPortrait") ~= false end
@@ -686,7 +719,7 @@ local function newNav()
 	if n.name.SetMaxLines then n.name:SetMaxLines(2) end
 	n.who = fs(font("ObjectiveTrackerLineFont", "GameFontHighlightSmall"), 0, false)
 	n.who:SetTextColor(C_NORMAL[1], C_NORMAL[2], C_NORMAL[3])
-	n.objs = fs(font("ObjectiveTrackerLineFont", "GameFontHighlightSmall"), 0)
+	n.objs = fs(font("ObjectiveTrackerLineFont", "GameFontHighlightSmall"), 0)   -- (each line cut to fit: fitLines)
 	n.objs:SetTextColor(C_NORMAL[1], C_NORMAL[2], C_NORMAL[3])
 	if n.objs.SetSpacing then n.objs:SetSpacing(LINE_GAP) end
 	n.npc = fs("GameFontDisableSmall", 0, false)
@@ -727,6 +760,20 @@ local function newNav()
 	n.rateBtn:SetScript("OnEnter", function() rt:SetTextColor(1, 0.82, 0) end)
 	n.rateBtn:SetScript("OnLeave", function() rt:SetTextColor(0.5, 0.5, 0.5) end)
 	n.rateBtn:SetScript("OnClick", function(self) if ns.GuideNav then ns.GuideNav.rate(self) end end)
+	-- "Bug": report that the quest or the guide's step is broken (Report.lua; 03.12.2026)
+	n.bugBtn = navButton(n, 22, 14)
+	local bt = n.bugBtn:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	bt:SetPoint("RIGHT"); bt:SetText("Bug")
+	n.bugBtn:SetFontString(bt)
+	n.bugBtn:SetScript("OnEnter", function(self)
+		bt:SetTextColor(1, 0.3, 0.3)
+		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+		GameTooltip:AddLine("Fehler melden", 1, 1, 1)
+		GameTooltip:AddLine("Quest oder Guide-Schritt spinnt? Geht an den Planer.", 0.8, 0.8, 0.8, true)
+		GameTooltip:Show()
+	end)
+	n.bugBtn:SetScript("OnLeave", function() bt:SetTextColor(0.5, 0.5, 0.5); GameTooltip:Hide() end)
+	n.bugBtn:SetScript("OnClick", function(self) if ns.ReportOpen then ns.ReportOpen(self:GetParent().q, "list") end end)
 	n:SetScript("OnEnter", function(self)
 		if not (self.q and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(self.q)) then return end
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
@@ -765,7 +812,9 @@ local function fillNav(v, textOnly)
 	n.distText = v.dist
 	n.dist:SetText(v.dist)
 	for _, e in ipairs(NAV_ORDER) do n[e[1]]:SetText(v[e[1]] or "") end
+	n.objs:SetText(fitLines(n.objs, v.objs or "", n.objs:GetWidth()))
 	n.rateBtn:SetShown(v.rate)
+	n.bugBtn:SetShown(v.stepping or v.q ~= nil)
 	n.nextBtn:SetShown(v.stepping); n.prevBtn:SetShown(v.stepping)
 	if textOnly then
 		-- the portrait only where the layout left room for it
@@ -792,6 +841,7 @@ local function fillNav(v, textOnly)
 	for _, e in ipairs(NAV_ORDER) do
 		local el, gap = n[e[1]], e[2]
 		if e[1] ~= "head" then el:SetWidth(W - 16 - px - el.indent - (e[1] == "npc" and 96 or 0)) end
+		if e[1] == "objs" then el:SetText(fitLines(el, v.objs or "", el:GetWidth() - 2)) end
 		if el.SetMaxLines then el:SetMaxLines(e[1] == "name" and 2 or 0) end
 		local shown = (el:GetText() or "") ~= ""
 		el:SetShown(shown)
@@ -827,6 +877,7 @@ local function fillNav(v, textOnly)
 	end
 	n.prevBtn:ClearAllPoints(); n.prevBtn:SetPoint("RIGHT", n.nextBtn, "LEFT", -2, 0)
 	n.rateBtn:ClearAllPoints(); n.rateBtn:SetPoint("RIGHT", n.prevBtn, "LEFT", -6, 0)
+	n.bugBtn:ClearAllPoints(); n.bugBtn:SetPoint("RIGHT", n.rateBtn:IsShown() and n.rateBtn or n.prevBtn, "LEFT", -6, 0)
 	n.height = math.floor(h + 2.5)
 	n:SetHeight(n.height)
 	return n.height

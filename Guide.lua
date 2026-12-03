@@ -1200,10 +1200,15 @@ local function objectiveLines(s)
 	end
 	if inLog(s.q) then
 		for _, o in ipairs(C_QuestLog.GetQuestObjectives(s.q) or {}) do
-			out[#out + 1] = (o.finished and "|cff8e8e93- " or "|cffffffff- ") .. (o.text or "?") .. "|r"
+			-- the count first like the tracker ("0/1 Knochen von ..."): one line, a long name is cut at its end
+			-- (03.12.2026: "Knochen von Tyaeha Dunkelschwur: 0/1" took two lines)
+			local t = o.text or "?"
+			local what, cnt = t:match("^(.-):%s*(%d+%s*/%s*%d+)$")
+			if what then t = cnt .. " " .. what end
+			out[#out + 1] = (o.finished and "|cff8e8e93- " or "|cffffffff- ") .. t .. "|r"
 		end
 	elseif s.obj then
-		for _, o in ipairs(s.obj) do out[#out + 1] = "- " .. (o.n or "?") .. (o.need and (": 0/" .. o.need) or "") end
+		for _, o in ipairs(s.obj) do out[#out + 1] = "- " .. (o.need and ("0/" .. o.need .. " ") or "") .. (o.n or "?") end
 	end
 	return out
 end
