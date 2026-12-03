@@ -167,6 +167,8 @@ end
 -- Questlog aufgehen"): the classic log frame where the client has one, else the map's quest details
 local function openQuest(q)
 	if InCombatLockdown() then return end
+	-- Forever's "Karte & Questlog" (the map with the quest log beside it): straight to the quest's details
+	if QuestMapFrame_OpenToQuestDetails and pcall(QuestMapFrame_OpenToQuestDetails, q) then return end
 	local idx = (C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q)) or (GetQuestLogIndexByID and GetQuestLogIndexByID(q))
 	if QuestLogFrame and idx and idx > 0 then
 		if not QuestLogFrame:IsShown() then ShowUIPanel(QuestLogFrame) end
@@ -174,7 +176,6 @@ local function openQuest(q)
 		if QuestLog_Update then pcall(QuestLog_Update) end
 		return
 	end
-	if QuestMapFrame_OpenToQuestDetails then pcall(QuestMapFrame_OpenToQuestDetails, q) end
 end
 ns.OpenQuest = openQuest   -- (the navi window's click too, Guide.lua)
 local frame, heads, rows = nil, {}, {}
