@@ -285,7 +285,6 @@ local function stack()
 	local r, t = p and p[3] == "right" and p[1], p and p[3] == "right" and p[2]
 	local nav = _G.M4LGGuideFrame
 	local docked = (nav and nav:IsShown() and nav.docked) and true or false
-	lastDocked = docked
 	local function at(f)
 		if r then f:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t) else f:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -40, -250) end
 	end
@@ -295,7 +294,10 @@ local function stack()
 	if docked then
 		nav:ClearAllPoints(); at(nav)
 	end
+	-- (03.12.2026: the list ran under the navi window now and then - the window docked or grew in a fight, the list
+	-- could not move then, and "lastDocked" already said it had: kept only once the list really moved)
 	if InCombatLockdown() then return end
+	lastDocked = docked
 	frame:ClearAllPoints()
 	if docked and r then
 		frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t - (nav:GetHeight() or 0) - 4)

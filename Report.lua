@@ -34,7 +34,7 @@ end
 
 StaticPopupDialogs["M4LG_REPORT"] = {
 	text = "Was spinnt bei „%s“?\n|cff8e8e93(optional, z. B. „NPC nicht da“, „droppt nicht“, „falscher Ort“)|r",
-	button1 = "Melden", button2 = CANCEL or "Abbrechen",
+	button1 = "Melden", button3 = "Solo nicht machbar", button2 = CANCEL or "Abbrechen",
 	hasEditBox = true, editBoxWidth = 260, maxLetters = 250,
 	timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 	OnShow = function(self)
@@ -44,6 +44,22 @@ StaticPopupDialogs["M4LG_REPORT"] = {
 	OnAccept = function(self, ctx)
 		local eb = self.editBox or self.EditBox
 		send(ctx or {}, eb and eb:GetText())
+	end,
+	-- "Solo nicht machbar" (03.12.2026): rated "gruppe" like in the rating menu (the guide passes it over), the
+	-- text goes along as a report
+	OnAlt = function(self, ctx)
+		ctx = ctx or {}
+		local eb = self.editBox or self.EditBox
+		local q = ctx.q
+		if not q and ns.GuideState then
+			local steps, idx = ns.GuideState()
+			local s = steps and idx and steps[idx]
+			q = s and s.q
+		end
+		local txt = eb and eb:GetText() or ""
+		if txt:match("%S") then send(ctx, "[solo nicht machbar] " .. txt) end
+		if q and ns.RateQuest then ns.RateQuest(q, "gruppe")
+		else print("|cff34c759m4lg|r: keine Quest zu diesem Schritt – nicht bewertet.") end
 	end,
 	EditBoxOnEnterPressed = function(self)
 		local p = self:GetParent()

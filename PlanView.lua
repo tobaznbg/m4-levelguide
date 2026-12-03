@@ -49,37 +49,53 @@ local function entries()
 	if not steps then return out end
 	local zone, n, head, secs, active = nil, 0, nil, 0, nil
 	local lvlOf = function(i) local l = api() and api().plannedLevel(i); return l and math.floor(tonumber(l) or 0) or nil end
-	local from, last
+	local fromLvl, last
 	local function close()
 		if not head then return end
+		local from = fromLvl
 		local lv = (from and last and from ~= last and (from .. "–" .. last)) or (from and tostring(from)) or nil
 		local bits = {}
 		if lv then bits[#bits + 1] = "St. " .. lv end
 		if secs >= 60 then bits[#bits + 1] = fmt(secs) end
 		head.meta = table.concat(bits, "  ·  ")
 	end
-	for i, s in ipairs(steps) do
+	-- a walk ("Laufen: zu ...") is one row with the step it leads to (03.12.2026: "lässt sich das nicht zusammenfassen?
+	-- laufen, erledigen bla"): the row says what is done there, its time includes the way; keyOf[step] = the row
+	local keyOf, row = {}, 0
+	local i = 1
+	while i <= #steps do
+		local from, t = i, i
+		while steps[t].k == "travel" and steps[t + 1] and steps[t + 1].k ~= "fly" and steps[t + 1].k ~= "hearth" do t = t + 1 end
+		local s = steps[t]
 		local z = zoneOf(s) or zone or "Unterwegs"
 		if z ~= zone then
 			close()
 			n = n + 1
 			zone = z
 			head, secs = { header = z, key = "h" .. n }, 0
-			from = lvlOf(i)
+			fromLvl = lvlOf(from)
 			out[#out + 1] = head
 		end
-		secs = secs + (tonumber(s.s) or 0)
-		if i == idx then active = head.key end
-		last = lvlOf(i)
+		local sec, walk = 0, 0
+		for j = from, t do
+			sec = sec + (tonumber(steps[j].s) or 0)
+			if j < t then walk = walk + (tonumber(steps[j].s) or 0) end
+			keyOf[j] = from
+		end
+		secs = secs + sec
+		if idx >= from and idx <= t then active = head.key end
+		last = lvlOf(t)
+		row = row + 1
 		out[#out + 1] = {
-			key = i, i = i, s = s,
-			name = ("%d. %s"):format(i, api() and api().stepLine(s) or (s.n or s.k)),
-			value = (tonumber(s.s) or 0) >= 60 and fmt(tonumber(s.s)) or "",
-			color = (i < idx and GREY) or (i == idx and GREEN) or nil,
+			key = from, i = t, from = from, walk = walk, s = s,
+			name = ("%d. %s"):format(row, api() and api().stepLine(s) or (s.n or s.k)),
+			value = sec >= 60 and fmt(sec) or "",
+			color = (t < idx and GREY) or ((idx >= from and idx <= t) and GREEN) or nil,
 		}
+		i = t + 1
 	end
 	close()
-	return out, active
+	return out, active, keyOf
 end
 
 -- the card of one step
@@ -234,7 +250,7 @@ showStep = function(data, layer)
 	v[2]:SetText(s.npc or "–")
 	v[3]:SetText(s.q and (((C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(s.q)) or s.qn or "") .. " (" .. s.q .. ")") or "–")
 	v[4]:SetText(zoneOf(s) or "–")
-	v[5]:SetText(fmt(tonumber(s.s) or 0))
+	v[5]:SetText(fmt(tonumber(s.s) or 0) .. (((data.walk or 0) >= 30) and (" (+ " .. fmt(data.walk) .. " Weg)") or ""))
 	v[6]:SetText(pl and tostring(pl) or "–")
 	v[7]:SetText((i > idx and ("ca. " .. fmt(until_))) or (i == idx and "jetzt") or "erledigt")
 	local lines = api() and api().objectiveLines(s) or {}
@@ -258,8 +274,9 @@ showStep = function(data, layer)
 	end
 	card.objHead:SetShown(#lines > 0)
 	card.obj:SetText(table.concat(lines, "\n"))
-	card.go:SetEnabled(i ~= idx)
-	card.go:SetScript("OnClick", function() if api() then api().jump(i) end end)
+	local from = data.from or i
+	card.go:SetEnabled(not (idx >= from and idx <= i))
+	card.go:SetScript("OnClick", function() if api() then api().jump(from) end end)
 end
 
 local function fillOverview()
@@ -548,7 +565,7 @@ end
 function PV.Refresh(toCurrent)
 	if not (win and win.frame:IsShown()) then return end
 	if split then
-		local list, active = entries()
+		local list, active, keyOf = entries()
 		-- all sections start folded, the current step's section open (again on opening and each step change);
 		-- when it moves on, the old one folds back
 		if active ~= openKey and openKey then split.collapsed[openKey] = nil end
@@ -557,6 +574,7 @@ function PV.Refresh(toCurrent)
 		split.SetEntries(list)
 		if toCurrent then
 			local _, idx = state()
+			idx = (keyOf and keyOf[idx]) or idx
 			split.Select(idx)
 			-- and scrolled to it (in the middle)
 			local box = rawget(split.list, "ScrollBox")

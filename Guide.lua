@@ -1984,22 +1984,29 @@ rateMenu = function(anchor)
 	for _, b in ipairs(rmenu.rows) do
 		b:SetScript("OnClick", function()
 			rmenu:Hide()
-			G.rated = G.rated or {}
-			G.rated[q] = b.v
-			if ns.Record then ns.Record({ e = "na", q = q, npc = ("Bewertung:%s:%d"):format(b.v, UnitLevel("player")) }) end
-			print(("|cff34c759m4lg|r: %s bewertet – geht beim nächsten Hochladen an den Planer."):format(qn or ("Quest " .. q)))
-			if b.v == "gruppe" or b.v == "bug" then
-				if C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q) then
-					print("|cff34c759m4lg|r: Der Guide überspringt sie. Brich sie im Questlog ab, dann ist der Platz frei.")
-				end
-				advance()
-			end
-			if refresh then refresh() end
+			ns.RateQuest(q, b.v, qn)
 		end)
 	end
 	rmenu:ClearAllPoints()
 	rmenu:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 6, 4)
 	rmenu:Show()
+end
+-- rate quest q (v: a RATINGS key) - from the rating menu and the report dialog (Report.lua, 03.12.2026: "Solo nicht
+-- machbar" was missing there); "gruppe" / "bug" pass the quest over, the guide moves on when it is the step's quest
+ns.RateQuest = function(q, v, qn)
+	if not (q and G) then return end
+	G.rated = G.rated or {}
+	G.rated[q] = v
+	if ns.Record then ns.Record({ e = "na", q = q, npc = ("Bewertung:%s:%d"):format(v, UnitLevel("player")) }) end
+	qn = qn or C_QuestLog.GetTitleForQuestID(q) or ("Quest " .. q)
+	print(("|cff34c759m4lg|r: %s bewertet – geht beim nächsten Hochladen an den Planer."):format(qn))
+	if v == "gruppe" or v == "bug" then
+		if C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q) then
+			print("|cff34c759m4lg|r: Der Guide überspringt sie. Brich sie im Questlog ab, dann ist der Platz frei.")
+		end
+		if rateQuest() == q then advance() end
+	end
+	if refresh then refresh() end
 end
 
 -- dungeons ------------------------------------------------------------------------------------------------------
