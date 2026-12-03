@@ -691,11 +691,32 @@ local function findAway()
 	if away then return d > BACK_YD and G.idx - 1 or nil end
 	return d > AWAY_YD and G.idx - 1 or nil
 end
+-- The plan's own accept / turn-in comes first (03.12.2026: at an NPC for the planned accept, another quest of an NPC
+-- right beside him was pulled - "Gleich hier annehmen" for that one, it looked as if the planned accept was not needed):
+-- while the current step is an accept or turn-in not done yet it stays shown; a nearby one is only said below it
+-- ("Dazu auch: ..."). Once the planned one is done the guide moves on and the nearby one is pulled as before.
+local along = nil   -- the step said as "Dazu auch" under the current accept / turn-in, nil when none
+local function holdsCurrent()
+	local c = steps and G and steps[G.idx]
+	return c ~= nil and (c.k == "accept" or c.k == "turnin") and not stateDone(c)
+end
+local function alongLine()
+	local t = along and steps and steps[along]
+	if not t or along <= G.idx or not holdsCurrent() or stateDone(t) then return nil end
+	return ("|cff9a9a9aDazu auch: %s %s%s|r"):format(t.n or tostring(t.q), t.k == "accept" and "annehmen" or "abgeben",
+		t.npc and ("  (" .. t.npc .. ")") or "")
+end
 local function shownIdx() return pulled or away or (G and G.idx) end
 -- for the maps (MapRoute.lua): the objective step whose area the player left (drawn red), nil when not away
 ns.GuideAway = function() return away and not pulled and G and G.idx or nil end
 local function updatePull()
 	local j, a_ = findPull(), findAway()
+	local al = nil
+	if j and holdsCurrent() then j, al = nil, j end
+	if al ~= along then
+		along = al
+		if refresh then refresh() end
+	end
 	if j ~= pulled or a_ ~= away then
 		pulled, away = j, a_
 		local sh = steps and steps[shownIdx()]
@@ -2115,6 +2136,8 @@ fill = function()
 	win.raw:SetText(G.debug and ("|cffffd100Aus dem Plan (Schritt %d):|r" .. string.char(10)):format(shownIdx()) .. table.concat(ns.GuideRawLines(s), string.char(10)) or "")
 	local objLines = objectiveLines(s)
 	for _, l in ipairs(alsoLines(s)) do objLines[#objLines + 1] = l end
+	local al = not pulled and s == steps[G.idx] and alongLine()
+	if al then objLines[#objLines + 1] = al end
 	win.objs:SetText(table.concat(objLines, "\n"))
 	-- no next step any more (29.11.2026: "the next step confuses completely") - only the current one is shown
 	win.next:SetText("")
