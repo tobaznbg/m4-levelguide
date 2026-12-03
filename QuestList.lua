@@ -31,7 +31,7 @@ local ICONS = "Interface\\AddOns\\m4-levelguide\\media\\icons\\"
 local ICON = { done = "Interface\\GossipFrame\\ActiveQuestIcon", open = "Interface\\GossipFrame\\IncompleteQuestIcon" }
 -- the tracker's geometry (Blizzard_ObjectiveTrackerModule.lua / Container.lua)
 local TOP_H, MOD_TOP = 32, 38          -- the header bar; where the first group starts
-local HEAD_H, FROM_HEAD = 25, 10       -- a group's header, the room under it to the first quest
+local HEAD_H, FROM_HEAD = 20, 5        -- a group's header, the room under it to the first quest (small labels, 03.12.2026)
 local BLOCK_GAP, LINE_GAP = 10, 4      -- between quests, between a quest's lines
 local TX = 33                          -- the quest titles' left edge (the POI circle left of it)
 local TEXT_X = 14                      -- the headers' text
@@ -325,23 +325,27 @@ local function setFoldSign(btn, isFolded)
 end
 local function newHead(i)
 	local b = CreateFrame("Button", nil, frame.content)
-	b:SetSize(W, 26)
+	b:SetSize(W, 18)
+	-- 03.12.2026 ("Quests und direkt danach Abgabe später ist Quatsch - die Unterkategorien müssen anders sein"):
+	-- a group is a small grey label under the "Quests" header - upper case, its count, no line
+	local SUB = { 0.62, 0.62, 0.62 }
+	b.sub = SUB
 	b.bg = b:CreateTexture(nil, "BACKGROUND")
 	b.bg:SetPoint("LEFT"); b.bg:SetPoint("RIGHT")
 	if false then   -- (03.12.2026: the stretched atlas bar looked odd - text and a thin gold line, as Forever's "Quests")
 		b.bg:SetHeight(atlasHeight("UI-QuestTracker-Secondary-Objective-Header", 26))
 	else
-		b.bg:SetColorTexture(1, 0.82, 0, 0.35); b.bg:ClearAllPoints()
-		b.bg:SetPoint("BOTTOMLEFT", 4, 1); b.bg:SetPoint("BOTTOMRIGHT", -4, 1); b.bg:SetHeight(1)
+		b.bg:Hide()
 	end
-	b.text = b:CreateFontString(nil, "ARTWORK", font("ObjectiveTrackerHeaderFont", "GameFontNormalMed1"))
+	b.text = b:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
 	b.text:SetPoint("LEFT", TEXT_X, 0)
 	b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
-	b.text:SetTextColor(1, 0.82, 0)
+	b.text:SetTextColor(SUB[1], SUB[2], SUB[3])
 	-- the small minus / plus (a button of its own as in the tracker; its click is the header's)
 	b.sign = CreateFrame("Button", nil, b)
-	b.sign:SetSize(16, 16)
-	b.sign:SetPoint("RIGHT", 1, 0)
+	b.sign:SetSize(12, 12)
+	b.sign:SetPoint("RIGHT", -2, 0)
+	b.sign:SetAlpha(0.55)
 	b.sign:SetNormalTexture("Interface\\Buttons\\UI-MinusButton-Up")
 	b.sign:SetPushedTexture("Interface\\Buttons\\UI-MinusButton-Down")
 	local hl = b.sign:CreateTexture(nil, "HIGHLIGHT")
@@ -354,7 +358,7 @@ local function newHead(i)
 	b:SetScript("OnClick", toggle)
 	b.sign:SetScript("OnClick", toggle)
 	b:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1) end)
-	b:SetScript("OnLeave", function(self) self.text:SetTextColor(1, 0.82, 0) end)
+	b:SetScript("OnLeave", function(self) self.text:SetTextColor(SUB[1], SUB[2], SUB[3]) end)
 	heads[i] = b
 	return b
 end
@@ -842,7 +846,7 @@ refresh = function()
 				local h = heads[hi] or newHead(hi)
 				h.g = g
 				-- (a folded group says how many quests it holds)
-				h.text:SetText((folded(g) and not step) and ("%s |cff8a8a8a(%d)|r"):format(g.title, #list) or g.title)
+				h.text:SetText(step and g.title:upper() or ("%s  |cff6a6a6a%d|r"):format(g.title:upper(), #list))
 				setFoldSign(h.sign, folded(g))
 				h:ClearAllPoints()
 				if hi > 1 then y = y - BLOCK_GAP end   -- (the tracker's moduleSpacing)
