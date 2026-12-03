@@ -1239,7 +1239,9 @@ relayout = function()
 			prev = el
 		end
 	end
-	win:SetHeight(math.floor(h + 8 + 24 + 0.5))
+	-- (the footer row only when it says something: the arrows and "Bewerten" are gone)
+	local foot = (win.foot and (win.foot:GetText() or "") ~= "" and win.foot:IsShown()) or (win.guideBtn and win.guideBtn:IsShown() and (win.guideBtn:GetText() or "") ~= "")
+	win:SetHeight(math.floor(h + 8 + (foot and 24 or 6) + 0.5))
 	-- the debug window
 	local dbg = win.dbg
 	if not dbg then return end
@@ -1419,8 +1421,9 @@ local function build()
 		b:SetScript("OnClick", fn)
 		return b
 	end
-	arrowBtn("Next", -6, function() if steps then setIndex(G.idx + 1, "skip") end end)
-	arrowBtn("Prev", -28, function() if steps then setIndex(G.idx - 1, "back") end end)
+	-- (03.12.2026: the arrows and "Bewerten" left the navi window - "das lösen wir anders"; built hidden)
+	arrowBtn("Next", -6, function() if steps then setIndex(G.idx + 1, "skip") end end):Hide()
+	arrowBtn("Prev", -28, function() if steps then setIndex(G.idx - 1, "back") end end):Hide()
 	-- the guide shown, as plain small text; a click lists the character's guides to pick another one
 	local gb = CreateFrame("Button", nil, win)
 	gb:SetSize(WIN_W - 70, 18); gb:SetPoint("BOTTOMLEFT", 10, 7)
@@ -2102,7 +2105,7 @@ fill = function()
 		win.guideBtn:SetText(plan and ("Guide: " .. tostring(plan.name or (plan.targetLevel and ("Stufe " .. plan.targetLevel)) or "Plan")) or "Guide: –")
 		win.guideBtn:Hide()   -- the guide picker is not shown (/m4lg guides lists and picks them)
 	end
-	if win.rateBtn then win.rateBtn:SetShown(rateQuest() ~= nil and not dRun) end
+	if win.rateBtn then win.rateBtn:Hide() end   -- (03.12.2026: out of the navi window for now)
 	if dRun or not (steps and steps[G.idx]) then showPortrait(nil) end   -- (else set with the NPC line below)
 	if fillDungeon() then return end
 	if not steps then

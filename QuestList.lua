@@ -54,7 +54,7 @@ ns.TrackerAtlas = atlas   -- (the navi window's header bar, Guide.lua)
 -- a dark ground that fades out at every edge (03.12.2026: "ein dunkler Hintergrund, der an allen Kanten ausfadet"),
 -- behind the quest list and the navi window docked on it: nine pieces - a solid middle, gradients along the
 -- edges, the corners fading along both (a vertical gradient over a horizontal one)
-local BG_A, BG_FADE = 0.55, 28
+local BG_A, BG_FADE = 0.55, 64   -- (64: "stärker ausfaden")
 local function grad(t, dir, a1, a2)
 	if t.SetGradient and CreateColor then
 		pcall(t.SetGradient, t, dir, CreateColor(0, 0, 0, a1), CreateColor(0, 0, 0, a2))
