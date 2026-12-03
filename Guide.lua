@@ -1303,19 +1303,23 @@ local function build()
 	-- what to do left and the way still to go right, both in the tracker's header font
 	local bar = win:CreateTexture(nil, "BACKGROUND")
 	bar:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, 0)
-	bar:SetPoint("LEFT", win, "LEFT", 0, 0)
+	bar:SetPoint("TOPLEFT", win, "TOPLEFT", 0, 0)
 	bar:SetHeight(win.topH)
 	if not (ns.TrackerAtlas and ns.TrackerAtlas(bar, "ui-questtracker-primary-objective-header", false)) then
-		bar:SetColorTexture(1, 0.82, 0, 0.4); bar:SetHeight(1)
-		bar:ClearAllPoints(); bar:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, -win.topH + 3); bar:SetPoint("LEFT", win, "LEFT", 0, 0)
+		-- (no atlas: an empty bar with a thin gold line under it)
+		bar:SetColorTexture(0, 0, 0, 0)
+		local line = win:CreateTexture(nil, "BACKGROUND")
+		line:SetColorTexture(1, 0.82, 0, 0.4); line:SetHeight(1)
+		line:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 3); line:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 3)
 	end
 	win.bar = bar
+	-- (the texts on the bar's middle line: LEFT / RIGHT points only)
 	win.head = fs(fontOr("ObjectiveTrackerHeaderFont", "GameFontNormal"), false)
 	win.head:SetTextColor(1, 0.82, 0)
-	win.head:SetPoint("LEFT", bar, "LEFT", 14, 0); win.head:SetPoint("TOP", win, "TOP", 0, -9)
-	win.head:SetPoint("RIGHT", win, "RIGHT", -110, 0)
+	win.head:SetPoint("LEFT", bar, "LEFT", 14, 0)
+	win.head:SetPoint("RIGHT", bar, "RIGHT", -110, 0)
 	win.dist = win:CreateFontString(nil, "OVERLAY", fontOr("ObjectiveTrackerHeaderFont", "GameFontHighlight"))
-	win.dist:SetPoint("TOPRIGHT", -24, -9); win.dist:SetJustifyH("RIGHT")
+	win.dist:SetPoint("RIGHT", bar, "RIGHT", -24, 0); win.dist:SetJustifyH("RIGHT")
 	win.dist:SetTextColor(1, 1, 1)
 	-- (the first line under the bar hangs here)
 	win.top = win:CreateTexture(nil, "ARTWORK")
@@ -1383,7 +1387,7 @@ local function build()
 
 	-- close: a small grey X at the bar's right end (the big red panel X did not fit the tracker's look)
 	local close = CreateFrame("Button", nil, win)
-	close:SetSize(14, 14); close:SetPoint("RIGHT", bar, "RIGHT", -4, 0); close:SetPoint("TOP", win, "TOP", 0, -9)
+	close:SetSize(14, 14); close:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
 	close:SetNormalTexture("Interface\\Buttons\\UI-StopButton")
 	close:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
 	close:SetAlpha(0.7)
@@ -1729,12 +1733,12 @@ showPortrait = function(id)
 		-- docked without an NPC: the window takes the portrait's column - its text starts at the list's left edge
 		pf:Hide()
 		win:SetWidth(win.docked and WIN_W + PORTRAIT or WIN_W)
-		if win.bar then win.bar:SetPoint("LEFT", win, "LEFT", 0, 0) end
+		if win.bar then win.bar:SetPoint("TOPLEFT", win, "TOPLEFT", 0, 0) end
 		return
 	end
 	win:SetWidth(WIN_W)
 	-- (the header bar over the portrait's column too)
-	if win.bar then win.bar:SetPoint("LEFT", win, "LEFT", -PORTRAIT, 0) end
+	if win.bar then win.bar:SetPoint("TOPLEFT", win, "TOPLEFT", -PORTRAIT, 0) end
 	local m = pf.model
 	local empty = not (m.GetModelFileID and m:GetModelFileID())
 	if pf.id ~= id or (empty and GetTime() - (pf.at or 0) > 2) then

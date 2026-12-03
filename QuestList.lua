@@ -233,7 +233,6 @@ local function newHead(i)
 		b.bg:SetColorTexture(1, 0.82, 0, 0.35); b.bg:ClearAllPoints()
 		b.bg:SetPoint("BOTTOMLEFT", 4, 1); b.bg:SetPoint("BOTTOMRIGHT", -4, 1); b.bg:SetHeight(1)
 	end
-	b.bg:SetPoint("CENTER")
 	b.text = b:CreateFontString(nil, "ARTWORK", font("ObjectiveTrackerHeaderFont", "GameFontNormalMed1"))
 	b.text:SetPoint("LEFT", TEXT_X, 0)
 	b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
@@ -832,7 +831,6 @@ local function build()
 	top.bg:SetPoint("LEFT"); top.bg:SetPoint("RIGHT")
 	if atlas(top.bg, "ui-questtracker-primary-objective-header", false) then
 		top.bg:SetHeight(atlasHeight("ui-questtracker-primary-objective-header", TOP_H))
-		top.bg:SetPoint("CENTER")
 	else
 		top.bg:SetColorTexture(1, 0.82, 0, 0.4); top.bg:ClearAllPoints()
 		top.bg:SetPoint("BOTTOMLEFT", 0, 2); top.bg:SetPoint("BOTTOMRIGHT", 0, 2); top.bg:SetHeight(1)
