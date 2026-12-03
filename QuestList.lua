@@ -13,7 +13,8 @@
 -- The guide's step (03.12.2026: "das Navi-Overlay sauber nativ mit dem Questlog einbauen ... direkt an den Quests unter
 -- der Minimap"): while the guide is on, "Jetzt" holds the step itself instead of its quest row - like a block of
 -- Blizzard's objective tracker: what to do and the distance in the small top line, the quest, the NPC, the objectives
--- indented, then dim the quest's time; rate and < > as small buttons. No frame of its own (the list's ground). The
+-- indented, then dim the quest's time; rate and < > as small buttons. No frame of its own (the list's ground). Left
+-- of it the NPC's portrait (03.12.2026: "wo ist mein NPC-Bild hin?"), small, setting navPortrait. The
 -- texts are the step window's (ns.GuideView, Guide.lua), which is hidden then unless the setting floatWindow is on.
 local ADDON, ns = ...
 
@@ -364,6 +365,21 @@ end
 
 -- the step block ----------------------------------------------------------------------------------------------------
 local NAV_ORDER = { { "head", 0 }, { "name", 3 }, { "who", 2 }, { "objs", 4 }, { "npc", 4 }, { "hint", 3 } }
+local PORT, PORT_GAP = 40, 6   -- the NPC portrait left of the block (px), and the room to the text
+local function portraitOn() return not ns.Setting or ns.Setting("navPortrait") ~= false end
+-- the NPC as a model (the same as the floating window's, Guide.lua showPortrait): a creature the client has no data
+-- of yet stays empty and is asked again after 2 s
+local function setPortrait(n, id)
+	local m = n.port.model
+	local empty = not (m.GetModelFileID and m:GetModelFileID())
+	if n.port.id ~= id or (empty and GetTime() - (n.port.at or 0) > 2) then
+		n.port.id, n.port.at = id, GetTime()
+		if m.ClearModel then m:ClearModel() end
+		pcall(m.SetCreature, m, id)
+		if m.SetPortraitZoom then m:SetPortraitZoom(0.65) end
+		if m.SetCamDistanceScale then m:SetCamDistanceScale(1) end
+	end
+end
 local function navButton(parent, w, h)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(w, h)
@@ -394,6 +410,21 @@ local function newNav()
 	n.npc = fs("GameFontDisableSmall", 0, false)
 	n.npc:SetWidth(W - 16 - 96)
 	n.hint = fs("GameFontRedSmall", 0)
+	-- the NPC portrait: a model in a thin tooltip border (a 3D model cannot be masked round)
+	local pf = CreateFrame("Frame", nil, n, "BackdropTemplate")
+	pf:SetSize(PORT, PORT)
+	pf:SetPoint("TOPLEFT", 0, 0)
+	if pf.SetBackdrop then
+		pf:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			edgeSize = 10, insets = { left = 2, right = 2, top = 2, bottom = 2 } })
+		pf:SetBackdropColor(0, 0, 0, 0.5)
+		pf:SetBackdropBorderColor(0.6, 0.6, 0.6, 0.9)
+	end
+	pf.model = CreateFrame("PlayerModel", nil, pf)
+	pf.model:SetPoint("TOPLEFT", 2, -2)
+	pf.model:SetPoint("BOTTOMRIGHT", -2, 2)
+	pf:Hide()
+	n.port = pf
 	-- bottom right: rate, back, on (dim until the mouse is on them)
 	local function arrow(dir, fn)
 		local b = navButton(n, 16, 16)
@@ -442,8 +473,9 @@ local function newNav()
 		local d = ns.GuideDist and ns.GuideDist() or ""
 		if d ~= self.distText then self.distText = d; self.dist:SetText(d) end
 		local v = ns.GuideView and ns.GuideView()
-		local key = v and table.concat({ v.head, v.name, v.who, v.objs, v.npc, v.hint, tostring(v.rate) }, "\031") or "off"
+		local key = v and table.concat({ v.head, v.name, v.who, v.objs, v.npc, v.hint, tostring(v.rate), tostring(v.pid) }, "\031") or "off"
 		if key ~= self.key then self.key = key; if self.onChange then self.onChange() end end
+		if self.port:IsShown() and self.port.id then setPortrait(self, self.port.id) end   -- (an empty model asked again)
 	end)
 	nav = n
 	return n
@@ -454,13 +486,15 @@ end
 local function fillNav(v, textOnly)
 	local n = nav or newNav()
 	n.q = v.q
-	n.key = table.concat({ v.head, v.name, v.who, v.objs, v.npc, v.hint, tostring(v.rate) }, "\031")
+	n.key = table.concat({ v.head, v.name, v.who, v.objs, v.npc, v.hint, tostring(v.rate), tostring(v.pid) }, "\031")
 	n.distText = v.dist
 	n.dist:SetText(v.dist)
 	for _, e in ipairs(NAV_ORDER) do n[e[1]]:SetText(v[e[1]] or "") end
 	n.rateBtn:SetShown(v.rate)
 	n.nextBtn:SetShown(v.stepping); n.prevBtn:SetShown(v.stepping)
 	if textOnly then
+		-- the portrait only where the layout left room for it
+		if n.portRoom and v.pid and portraitOn() then setPortrait(n, v.pid); n.port:Show() else n.port:Hide() end
 		for _, e in ipairs(NAV_ORDER) do
 			local el = n[e[1]]
 			if el.SetMaxLines and el.lines then el:SetMaxLines(math.max(1, e[1] == "name" and math.min(2, el.lines) or el.lines)) end
@@ -471,12 +505,18 @@ local function fillNav(v, textOnly)
 	n.dist:SetWidth(0)
 	local dw = (n.dist.GetUnboundedStringWidth and n.dist:GetUnboundedStringWidth()) or n.dist:GetStringWidth() or 0
 	n.dist:SetWidth(math.min(110, dw + 2))
+	-- the portrait left, the text column right of it
+	local port = v.pid and portraitOn() and true or false
+	n.portRoom = port
+	if port then setPortrait(n, v.pid); n.port:Show() else n.port:Hide() end
+	local px = port and (PORT + PORT_GAP) or 0
 	n.head:ClearAllPoints()
-	n.head:SetPoint("TOPLEFT", 0, 0)
+	n.head:SetPoint("TOPLEFT", px, 0)
 	n.head:SetPoint("RIGHT", n.dist, "LEFT", -6, 0)
 	local h, prev = 0, nil
 	for _, e in ipairs(NAV_ORDER) do
 		local el, gap = n[e[1]], e[2]
+		if e[1] ~= "head" then el:SetWidth(W - 16 - px - el.indent - (e[1] == "npc" and 96 or 0)) end
 		if el.SetMaxLines then el:SetMaxLines(e[1] == "name" and 2 or 0) end
 		local shown = (el:GetText() or "") ~= ""
 		el:SetShown(shown)
@@ -490,7 +530,7 @@ local function fillNav(v, textOnly)
 				-- no action line (e.g. leaving a cave): the first line under the distance's line, if there is one
 				local top = (n.dist:GetText() or "") ~= "" and 14 or 0
 				el:ClearAllPoints()
-				el:SetPoint("TOPLEFT", n, "TOPLEFT", el.indent, -top)
+				el:SetPoint("TOPLEFT", n, "TOPLEFT", px + el.indent, -top)
 				h = h + top
 			end
 			if e[1] == "head" and (n.dist:GetText() or "") == "" then el:SetPoint("RIGHT", n, "RIGHT", 0, 0) end
@@ -500,6 +540,8 @@ local function fillNav(v, textOnly)
 		end
 	end
 	h = math.max(h, 12)
+	-- (the text beside the portrait is mostly taller; else the block is as tall as the portrait)
+	if port then h = math.max(h, PORT) end
 	-- the buttons: on the dim time line, else a line of their own
 	n.nextBtn:ClearAllPoints()
 	if n.npc:IsShown() then
@@ -735,5 +777,6 @@ if ns.On then
 	ns.On("guideview", later)
 	ns.On("settings", function(key)
 		if key == "questList" then blizzard(); later() end
+		if key == "navPortrait" then later() end
 	end)
 end

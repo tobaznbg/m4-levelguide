@@ -2477,6 +2477,8 @@ ns.GuideView = function()
 		objs = win.objs:GetText() or "", npc = win.npc:GetText() or "", hint = win.hint:GetText() or "",
 		dist = win.dist:GetText() or "", rate = (win.rateBtn and win.rateBtn:IsShown()) and true or false,
 		q = s and s.q, stepping = steps ~= nil and not dRun,
+		-- the NPC whose portrait the window would show (giver / turn-in NPC / the mob of the objective), nil for none
+		pid = (win.portrait and win.portrait:IsShown() and win.portrait.id) or nil,
 	}
 end
 -- just the distance (read every few frames by the quest list)
