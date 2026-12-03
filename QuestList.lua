@@ -455,9 +455,20 @@ local function newRow(i)
 		for _, l in ipairs(self.lines) do lineColor(l, false) end
 		GameTooltip:Hide()
 	end)
-	b:SetScript("OnClick", function(self)
+	-- left: the quest log at the quest; the POI circle or a right click: the quest in focus (super-tracked, the
+	-- game's own focus - its yellow circle here and the arrow on the map; again: focus off)
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	b:SetScript("OnClick", function(self, button)
 		local q = self.e and self.e.q
-		if q then openQuest(q) end
+		if not q then return end
+		local poiHit = self.poi and self.poi:IsMouseOver()
+		if (button == "RightButton" or poiHit) and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
+			local cur = C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
+			pcall(C_SuperTrack.SetSuperTrackedQuestID, cur == q and 0 or q)
+			refresh()
+			return
+		end
+		openQuest(q)
 	end)
 	-- the quest's item to use (30.11.2026: "I can't press the quest items any more" - Blizzard's tracker, which had
 	-- them, is hidden): a secure button at the row's right edge like the tracker's item button; set up, shown and
@@ -539,7 +550,10 @@ end
 -- the POI circle: "?" ready to turn in, "…" in progress; the quest of the current step in the super-tracked look
 local function setPoi(b, e, g)
 	local p = b.poi
-	local sel = g.key == "now"
+	-- the quest in focus (03.12.2026: "wenn ich ein Quest im Tracker in den Fokus setze, wird das Icon nicht gelb"):
+	-- the game's super-tracked quest; else the quest of the current step
+	local st = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
+	local sel = (st and st > 0) and (st == e.q) or g.key == "now"
 	local okBg = atlas(p.bg, sel and "UI-QuestPoi-QuestNumber-SuperTracked" or "UI-QuestPoi-QuestNumber", true)
 	local okIc = atlas(p.icon, e.done and "UI-QuestIcon-TurnIn-Normal" or (sel and "Quest-In-Progress-Icon-Brown" or "Quest-In-Progress-Icon-yellow"), true)
 	if not (okBg and okIc) then
@@ -1059,7 +1073,7 @@ parking:SetScript("OnEvent", function(self) self:UnregisterEvent("PLAYER_REGEN_E
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
 	"UNIT_QUEST_LOG_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN",
-	"GET_ITEM_INFO_RECEIVED", "QUEST_WATCH_LIST_CHANGED" }) do pcall(ev.RegisterEvent, ev, e) end
+	"GET_ITEM_INFO_RECEIVED", "QUEST_WATCH_LIST_CHANGED", "SUPER_TRACKING_CHANGED" }) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, e, unit)
 	if e == "UNIT_QUEST_LOG_CHANGED" and unit ~= "player" then return end
 	if e == "BAG_UPDATE_COOLDOWN" then
