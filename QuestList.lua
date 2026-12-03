@@ -129,6 +129,13 @@ local function count(o)
 end
 
 -- the quests in the log, with what the plan says about them
+-- a quest hidden in the game's quest log (not tracked) stays out of the list too (03.12.2026: "wenn ich Quests im
+-- richtigen Questlog ausblende, sollen sie auch nicht im Tracker stehen"); a client without the watch API: all
+local function watched(q, i)
+	if C_QuestLog.GetQuestWatchType then return C_QuestLog.GetQuestWatchType(q) ~= nil end
+	if IsQuestWatched and i then return IsQuestWatched(i) and true or false end
+	return true
+end
 local function collect()
 	local steps, idx = nil, 1
 	if ns.GuideState then steps, idx = ns.GuideState() end
@@ -179,9 +186,10 @@ local function collect()
 	local total = 0
 	for i = 1, C_QuestLog.GetNumQuestLogEntries() do
 		local info = C_QuestLog.GetInfo(i)
-		if info and not info.isHeader and not info.isHidden and info.questID and info.questID > 0 then
+		-- (the count "Quests 19/40" is the log's: hidden quests count too)
+		if info and not info.isHeader and not info.isHidden and info.questID and info.questID > 0 then total = total + 1 end
+		if info and not info.isHeader and not info.isHidden and info.questID and info.questID > 0 and watched(info.questID, i) then
 			local q = info.questID
-			total = total + 1
 			local tag = C_QuestLog.GetQuestTagInfo and C_QuestLog.GetQuestTagInfo(q)
 			local e = {
 				q = q, title = info.title or C_QuestLog.GetTitleForQuestID(q) or tostring(q), level = info.level,
@@ -1029,7 +1037,7 @@ parking:SetScript("OnEvent", function(self) self:UnregisterEvent("PLAYER_REGEN_E
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
 	"UNIT_QUEST_LOG_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN",
-	"GET_ITEM_INFO_RECEIVED" }) do ev:RegisterEvent(e) end
+	"GET_ITEM_INFO_RECEIVED", "QUEST_WATCH_LIST_CHANGED" }) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, e, unit)
 	if e == "UNIT_QUEST_LOG_CHANGED" and unit ~= "player" then return end
 	if e == "BAG_UPDATE_COOLDOWN" then
