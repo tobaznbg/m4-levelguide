@@ -259,6 +259,29 @@ local function placeGround()
 	g:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", h, -h)
 	g:Show()
 end
+-- the stack under the minimap (03.12.2026: "das Fenster soll von oben nach unten wachsen"): the saved place is the
+-- stack's top right corner - the navi window docked there, the list right under it; without the window the list
+-- there. Both grow downwards.
+local lastDocked
+local function stack()
+	if not frame then return end
+	local p = db().point
+	local r, t = p and p[3] == "right" and p[1], p and p[3] == "right" and p[2]
+	local nav = _G.M4LGGuideFrame
+	local docked = (nav and nav:IsShown() and nav.docked) and true or false
+	lastDocked = docked
+	local function at(f)
+		if r then f:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t) else f:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -40, -250) end
+	end
+	frame:ClearAllPoints()
+	if docked then
+		nav:ClearAllPoints(); at(nav)
+		frame:SetPoint("TOPRIGHT", nav, "BOTTOMRIGHT", 0, -4)
+	else
+		at(frame)
+	end
+end
+ns.QuestListStack = stack
 local refresh, nav
 
 -- a group's header: the tracker's module header (gold text on its bar with the gold line, the small minus / plus right)
@@ -855,15 +878,19 @@ local function build()
 	frame:SetSize(W, 60)
 	frame.ground = fadeGround(frame)
 	frame:HookScript("OnHide", function() frame.ground:Hide() end)
-	C_Timer.NewTicker(0.5, placeGround)   -- (the navi window comes and goes on its own)
+	-- (the navi window comes and goes on its own: the stack again when it did, the ground follows)
+	C_Timer.NewTicker(0.25, function()
+		local nav = _G.M4LGGuideFrame
+		local docked = (nav and nav:IsShown() and nav.docked) and true or false
+		if docked ~= lastDocked then stack() end
+		placeGround()
+	end)
 	frame:SetFrameStrata("LOW")
 	frame:SetClampedToScreen(true)
 	frame:SetMovable(true)
 	local p = db().point
-	if p and p[3] == "right" then frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", p[1], p[2])
-	elseif p then   -- an old place (its left edge at 300 px wide): the same right edge
-		frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", p[1] + 300, p[2]); db().point = { p[1] + 300, p[2], "right" }
-	else frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -40, -250) end
+	if p and p[3] ~= "right" then db().point = { p[1] + 300, p[2], "right" } end   -- an old place: its left edge at 300 px
+	stack()
 	-- the header bar: the tracker's "All Objectives" bar with "Quests 18/40" and the red collapse-all button
 	local top = CreateFrame("Frame", nil, frame)
 	top:SetPoint("TOPLEFT"); top:SetPoint("TOPRIGHT")
@@ -875,8 +902,11 @@ local function build()
 		-- kept by its top right corner (03.12.2026: wider, a list kept by its left edge ran off the screen's right side)
 		local r, t = frame:GetRight(), frame:GetTop()
 		if r and t then
-			frame:ClearAllPoints(); frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t)
+			-- the stack's top: over the docked navi window
+			local nav = _G.M4LGGuideFrame
+			if nav and nav:IsShown() and nav.docked then t = t + 4 + (nav:GetHeight() or 0) end
 			db().point = { r, t, "right" }
+			stack()
 		end
 	end)
 	top.bg = top:CreateTexture(nil, "BACKGROUND")

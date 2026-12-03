@@ -2256,12 +2256,14 @@ ns.GuideDock = function()
 	win:ClearAllPoints()
 	win.docked = docked and true or false
 	if docked then
-		win:SetPoint("BOTTOMRIGHT", ql, "TOPRIGHT", 0, 4)
+		-- (the quest list places the stack: the window at its top, the list under it - QuestList.lua stack)
 		win:SetMovable(false); win:RegisterForDrag()
+		if ns.QuestListStack then ns.QuestListStack() else win:SetPoint("BOTTOMRIGHT", ql, "TOPRIGHT", 0, 4) end
 	else
 		local pt = G.point
 		if pt then win:SetPoint(pt[1], UIParent, pt[2], pt[3], pt[4]) else win:SetPoint("RIGHT", UIParent, "RIGHT", -80, -200) end
 		win:SetMovable(true); win:RegisterForDrag("LeftButton")
+		if ns.QuestListStack then ns.QuestListStack() end
 	end
 end
 local function show(on)
