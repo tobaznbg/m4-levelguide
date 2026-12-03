@@ -26,7 +26,7 @@
 -- lines 4, 10 under a header). Missing atlases fall back to plain textures.
 local ADDON, ns = ...
 
-local W, MAX_H = 330, 330   -- (as wide as the navi window with its portrait, docked on top - Guide.lua WIN_W)
+local W, MAX_H = 330, 290   -- (as wide as the navi window with its portrait, docked on top - Guide.lua WIN_W)
 local ICONS = "Interface\\AddOns\\m4-levelguide\\media\\icons\\"
 local ICON = { done = "Interface\\GossipFrame\\ActiveQuestIcon", open = "Interface\\GossipFrame\\IncompleteQuestIcon" }
 -- the tracker's geometry (Blizzard_ObjectiveTrackerModule.lua / Container.lua)
