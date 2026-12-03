@@ -1222,6 +1222,14 @@ local LAYOUT = { { "name", 4 }, { "who", 3 }, { "next", 4 }, { "objs", 6 }, { "n
 local DLAYOUT = { { "timing", 0 }, { "rest", 2 }, { "xp", 2 }, { "stamp", 2 }, { "raw", 6 } }
 relayout = function()
 	if not win then return end
+	if G and G.navCollapsed then   -- folded: only the bar (what to do, how far), as wide as the list under it
+		for _, e in ipairs(LAYOUT) do win[e[1]]:Hide() end
+		if win.portrait then win.portrait:Hide() end
+		win:SetWidth(win.docked and WIN_W + PORTRAIT or WIN_W)
+		win:SetHeight(win.topH + 4)
+		if win.close and win.close.sign then win.close.sign() end
+		return
+	end
 	local h, prev = win.topH + 6, win.top
 	for _, e in ipairs(LAYOUT) do
 		local key, gap = e[1], e[2]
@@ -1398,11 +1406,17 @@ local function build()
 	close:SetSize(16, 16); close:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
 	close:SetNormalTexture("Interface\\Buttons\\UI-MinusButton-Up")
 	close:SetPushedTexture("Interface\\Buttons\\UI-MinusButton-Down")
-	if ns.TrackerAtlas then
+	-- minus: fold the window to its bar (03.12.2026: "das Minimieren und Maximieren ... funktioniert nicht richtig" -
+	-- the minus hid the navi altogether); plus: open again. Kept over a /reload (G.navCollapsed).
+	close.sign = function()
+		local key = (G and G.navCollapsed) and "expand" or "collapse"
 		local n, pt = close:GetNormalTexture(), close:GetPushedTexture()
-		if n and ns.TrackerAtlas(n, "ui-questtrackerbutton-collapse-all", true) and pt then
-			ns.TrackerAtlas(pt, "ui-questtrackerbutton-collapse-all-pressed", true)
-		end
+		if not (ns.TrackerAtlas and n and ns.TrackerAtlas(n, "ui-questtrackerbutton-" .. key .. "-all", true)) then
+			close:SetNormalTexture((G and G.navCollapsed) and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+		elseif pt then ns.TrackerAtlas(pt, "ui-questtrackerbutton-" .. key .. "-all-pressed", true) end
+	end
+	close.sign()
+	if ns.TrackerAtlas then
 		local hl = close:CreateTexture(nil, "HIGHLIGHT")
 		if ns.TrackerAtlas(hl, "ui-questtrackerbutton-red-highlight", true) then hl:SetBlendMode("ADD"); hl:SetPoint("CENTER") else hl:Hide() end
 	end
@@ -1410,12 +1424,17 @@ local function build()
 	close:SetScript("OnEnter", function(self)
 		self:SetAlpha(1)
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-		GameTooltip:AddLine("Navi ausblenden", 1, 1, 1)
-		GameTooltip:AddLine("/m4lg zeigt es wieder", 0.6, 0.6, 0.6)
+		GameTooltip:AddLine((G and G.navCollapsed) and "Navi aufklappen" or "Navi einklappen", 1, 1, 1)
 		GameTooltip:Show()
 	end)
 	close:SetScript("OnLeave", function(self) self:SetAlpha(0.7); GameTooltip:Hide() end)
-	close:SetScript("OnClick", function() G.shown = false; win:Hide(); win.driver:Hide() end)
+	close:SetScript("OnClick", function()
+		G.navCollapsed = not G.navCollapsed
+		close.sign()
+		refresh()
+		if relayout then relayout() end
+	end)
+	win.close = close
 	-- back / on: the spellbook's page arrows, small, bottom right
 	local function arrowBtn(dir, x, fn)
 		local b = CreateFrame("Button", nil, win)
@@ -1745,7 +1764,7 @@ showPortrait = function(id)
 	local pf = win and win.portrait
 	if not pf then return end
 	id = tonumber(id)
-	if not id or dRun then
+	if not id or dRun or (G and G.navCollapsed) then
 		pf.id = nil
 		-- docked without an NPC: the window takes the portrait's column - its text starts at the list's left edge
 		pf:Hide()
