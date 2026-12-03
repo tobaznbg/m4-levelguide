@@ -2261,12 +2261,19 @@ ns.GuideDock = function()
 	win.docked = docked and true or false
 	if docked then
 		-- (the quest list places the stack: the window at its top, the list under it - QuestList.lua stack)
-		win:SetMovable(false); win:RegisterForDrag()
+		-- (dragging it moves the whole stack: QuestList.lua StackDragStart / Stop)
+		win.ownDrag = win.ownDrag or { win:GetScript("OnDragStart"), win:GetScript("OnDragStop") }
+		win:SetMovable(true); win:RegisterForDrag("LeftButton")
+		if ns.StackDragStart then
+			win:SetScript("OnDragStart", function() ns.StackDragStart() end)
+			win:SetScript("OnDragStop", function() ns.StackDragStop() end)
+		end
 		if ns.QuestListStack then ns.QuestListStack() else win:SetPoint("BOTTOMRIGHT", ql, "TOPRIGHT", 0, 4) end
 	else
 		local pt = G.point
 		if pt then win:SetPoint(pt[1], UIParent, pt[2], pt[3], pt[4]) else win:SetPoint("RIGHT", UIParent, "RIGHT", -80, -200) end
 		win:SetMovable(true); win:RegisterForDrag("LeftButton")
+		if win.ownDrag then win:SetScript("OnDragStart", win.ownDrag[1]); win:SetScript("OnDragStop", win.ownDrag[2]) end
 		if ns.QuestListStack then ns.QuestListStack() end
 	end
 end

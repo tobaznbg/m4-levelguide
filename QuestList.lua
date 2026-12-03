@@ -290,6 +290,27 @@ local function stack()
 	end
 end
 ns.QuestListStack = stack
+-- moving the stack (03.12.2026: "Fenster lässt sich nicht mehr verschieben" - the list hung on the navi window and
+-- could not be dragged): its root - the docked navi window, else the list - moves; its top right is saved
+local function stackRoot()
+	local nav = _G.M4LGGuideFrame
+	if nav and nav:IsShown() and nav.docked then return nav end
+	return frame
+end
+ns.StackDragStart = function()
+	if InCombatLockdown() or not frame then return end
+	local r = stackRoot()
+	r:SetMovable(true); r:StartMoving(); r.isMoving = true
+end
+ns.StackDragStop = function()
+	if not frame then return end
+	local r = stackRoot()
+	r:StopMovingOrSizing()
+	C_Timer.After(0.1, function() r.isMoving = nil end)   -- (the navi window's click after a drag is no click)
+	local x, y = r:GetRight(), r:GetTop()
+	if x and y then db().point = { x, y, "right" } end
+	stack()
+end
 local refresh, nav
 
 -- a group's header: the tracker's module header (gold text on its bar with the gold line, the small minus / plus right)
@@ -904,19 +925,8 @@ local function build()
 	top:SetPoint("TOPLEFT"); top:SetPoint("TOPRIGHT")
 	top:SetHeight(TOP_H)
 	top:EnableMouse(true); top:RegisterForDrag("LeftButton")
-	top:SetScript("OnDragStart", function() if not InCombatLockdown() then frame:StartMoving() end end)
-	top:SetScript("OnDragStop", function()
-		frame:StopMovingOrSizing()
-		-- kept by its top right corner (03.12.2026: wider, a list kept by its left edge ran off the screen's right side)
-		local r, t = frame:GetRight(), frame:GetTop()
-		if r and t then
-			-- the stack's top: over the docked navi window
-			local nav = _G.M4LGGuideFrame
-			if nav and nav:IsShown() and nav.docked then t = t + 4 + (nav:GetHeight() or 0) end
-			db().point = { r, t, "right" }
-			stack()
-		end
-	end)
+	top:SetScript("OnDragStart", function() ns.StackDragStart() end)
+	top:SetScript("OnDragStop", function() ns.StackDragStop() end)
 	top.bg = top:CreateTexture(nil, "BACKGROUND")
 	top.bg:SetPoint("LEFT"); top.bg:SetPoint("RIGHT")
 	if false then   -- (03.12.2026: the stretched atlas bar looked odd - text and a thin gold line)
