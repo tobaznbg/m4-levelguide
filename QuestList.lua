@@ -365,7 +365,7 @@ end
 
 -- the step block ----------------------------------------------------------------------------------------------------
 local NAV_ORDER = { { "head", 0 }, { "name", 3 }, { "who", 2 }, { "objs", 4 }, { "npc", 4 }, { "hint", 3 } }
-local PORT, PORT_GAP = 40, 6   -- the NPC portrait left of the block (px), and the room to the text
+local PORT, PORT_GAP = 64, 8   -- the NPC portrait left of the block (px), and the room to the text
 local function portraitOn() return not ns.Setting or ns.Setting("navPortrait") ~= false end
 -- the NPC as a model (the same as the floating window's, Guide.lua showPortrait): a creature the client has no data
 -- of yet stays empty and is asked again after 2 s
