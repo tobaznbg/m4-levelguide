@@ -289,13 +289,22 @@ local function stack()
 	local function at(f)
 		if r then f:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t) else f:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -40, -250) end
 	end
-	frame:ClearAllPoints()
+	-- the list hangs on the screen, not on the window (03.12.2026: in a fight the window could not grow - the list
+	-- with its secure item buttons hung on it, so the game refused the window's new size and its text ran over the
+	-- list): its place is worked out from the window's height, again out of combat when that changed
 	if docked then
 		nav:ClearAllPoints(); at(nav)
-		frame:SetPoint("TOPRIGHT", nav, "BOTTOMRIGHT", 0, -4)
+	end
+	if InCombatLockdown() then return end
+	frame:ClearAllPoints()
+	if docked and r then
+		frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t - (nav:GetHeight() or 0) - 4)
+	elseif docked then
+		frame:SetPoint("TOPRIGHT", nav, "BOTTOMRIGHT", 0, -4)   -- (no saved place yet: once, before the first drag)
 	else
 		at(frame)
 	end
+	frame.stackNavH = docked and math.floor((nav:GetHeight() or 0) + 0.5) or nil
 end
 ns.QuestListStack = stack
 -- moving the stack (03.12.2026: "Fenster lässt sich nicht mehr verschieben" - the list hung on the navi window and
@@ -308,6 +317,7 @@ end
 ns.StackDragStart = function()
 	if InCombatLockdown() or not frame then return end
 	local r = stackRoot()
+	if r ~= frame then frame:ClearAllPoints(); frame:SetPoint("TOPRIGHT", r, "BOTTOMRIGHT", 0, -4) end   -- (follows the drag)
 	r:SetMovable(true); r:StartMoving(); r.isMoving = true
 end
 ns.StackDragStop = function()
@@ -944,7 +954,8 @@ local function build()
 		-- of the screen): a shown, undocked window docks once the list is there
 		if nav and nav:IsShown() and not nav.docked and frame:IsShown() and ns.GuideDock then ns.GuideDock() end
 		local docked = (nav and nav:IsShown() and nav.docked) and true or false
-		if docked ~= lastDocked then stack() end
+		if docked ~= lastDocked then stack()
+		elseif docked and not InCombatLockdown() and frame.stackNavH ~= math.floor((nav:GetHeight() or 0) + 0.5) then stack() end
 		placeGround()
 	end)
 	frame:SetFrameStrata("LOW")
