@@ -2232,7 +2232,7 @@ fill = function()
 	end
 	if cave then
 		head, who, whoId, qline = "", nil, nil, ""
-		win.name:SetText("|TInterface\\AddOns\\m4-levelguide\\media\\icons\\cave:16:16:0:-1|t Höhle verlassen")
+		win.name:SetText("|TInterface\\AddOns\\m4-levelguide\\media\\icons\\cave:16:16:0:-1|t Gebäude/Höhle verlassen")
 	end
 	win.head:SetText(head)
 	win.who:SetText(who or "")

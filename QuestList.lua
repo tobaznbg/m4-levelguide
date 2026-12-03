@@ -1235,6 +1235,7 @@ local blizzParent
 -- the legacy trackers too (03.12.2026: "schalten wir den Legacy-Questtracker nicht ab?" - the old QuestWatchFrame
 -- still showed the watched quests): parked the same way, back on their own parent when the list is off
 local LEGACY, legacyParent = { "QuestWatchFrame", "WatchFrame" }, {}
+local blizzard   -- (below; the hooks call it)
 local function legacy()
 	for _, name in ipairs(LEGACY) do
 		local w = rawget(_G, name)
@@ -1248,12 +1249,35 @@ local function legacy()
 		end
 	end
 end
-local function blizzard()
+-- like Questie (03.12.2026: "er blendet sich ab und an buggy immer noch ein"): Blizzard shows / re-parents the tracker
+-- now and then (combat updates, edit mode) - alpha 0 at once (allowed in combat too), parked again right after (or
+-- after the fight); watched through OnShow, Show and SetParent
+local hooked = {}
+local function watch(w)
+	if hooked[w] then return end
+	hooked[w] = true
+	local function again()
+		if not enabled() then return end
+		w:SetAlpha(0)
+		C_Timer.After(0, function() safe(blizzard) end)   -- (not inside Blizzard's own call)
+	end
+	w:HookScript("OnShow", again)
+	hooksecurefunc(w, "Show", again)
+	hooksecurefunc(w, "SetParent", function(_, p) if p ~= parking then again() end end)
+end
+function blizzard()
+	local t = rawget(_G, "ObjectiveTrackerFrame")
+	local on = enabled()
+	-- the alpha first: it is never protected
+	for _, w in ipairs({ t, rawget(_G, "QuestWatchFrame"), rawget(_G, "WatchFrame") }) do
+		if type(w) == "table" and w.SetAlpha then
+			if on then watch(w); w:SetAlpha(0) else w:SetAlpha(1) end
+		end
+	end
 	if InCombatLockdown() then parking:RegisterEvent("PLAYER_REGEN_ENABLED"); return end
 	legacy()
-	local t = rawget(_G, "ObjectiveTrackerFrame")
 	if not t then return end
-	if enabled() then
+	if on then
 		if t:GetParent() ~= parking then
 			-- where the tracker stands (its top right, in UIParent's units): the list's first place
 			if not blizzPos and t:GetRight() and t:GetTop() then
