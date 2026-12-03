@@ -2186,7 +2186,7 @@ local function floating()
 	if not ns.Setting then return true end
 	return ns.Setting("navWindow") ~= false or ns.Setting("questList") == false
 end
-G.dock = function()
+ns.GuideDock = function()
 	if not win then return end
 	local ql = _G.M4LGQuestList
 	local docked = ql and ql:IsShown() and ns.Setting and ns.Setting("questList") ~= false
@@ -2206,7 +2206,7 @@ local function show(on)
 		if not win then build() end
 		win.driver:Show()
 		win:SetShown(floating())
-		if floating() then G.dock(); C_Timer.After(0.5, G.dock) end   -- (the quest list may be built a moment later)
+		if floating() then ns.GuideDock(); C_Timer.After(0.5, ns.GuideDock) end   -- (the quest list may be built a moment later)
 		refresh()
 	elseif win then
 		win.driver:Hide()
