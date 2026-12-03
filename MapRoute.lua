@@ -11,6 +11,11 @@
 local ADDON, ns = ...
 
 local AHEAD, MAX_QUADS = 40, 2500           -- steps drawn after the current one, line pieces at most
+-- how far the player is along the shown way (03.12.2026, Tobias: the way is drawn from the player, not from where the
+-- step before ended - loops one does not walk were drawn): the index into the way's path of the point the player
+-- last came near; it only moves forward. Minimap and world map draw the way from the player to that point on.
+local prog = { path = nil, j = 2 }
+local PROG_NEAR, PROG_AHEAD = 35, 80   -- yards to a path point that count as there; path points looked at ahead
 local FRAME_LEVEL = 2014                     -- Questie: paths 2015, icons from 2016 on
 local COLOR = {
 	travel = { 1, 0.78, 0.2 }, objective = { 0.35, 0.75, 1 },
@@ -352,7 +357,17 @@ local function draw()
 			-- objective loops are not drawn: for kill and collect quests the game's own quest areas show better
 			-- where to go than one planned loop through them
 			if s.path and c and showLoop(s) then
-				polyline(s.path, cur and half * 1.6 or half, c, a, gap, cur and gold or nil, (not cur) and gold or nil)
+				local path = s.path
+				-- the current way from the player on (the progress the minimap keeps), when he is on its map
+				if cur and prog.path == s.path then
+					local pp = C_Map.GetPlayerMapPosition(s.path[1], "player")
+					if pp then
+						local ux, uy = pp:GetXY()
+						path = { s.path[1], ux, uy }
+						for j = prog.j, #s.path - 1, 2 do path[#path + 1] = s.path[j]; path[#path + 1] = s.path[j + 1] end
+					end
+				end
+				polyline(path, cur and half * 1.6 or half, c, a, gap, cur and gold or nil, (not cur) and gold or nil)
 			end
 			-- the current collecting step: each of its places, as on the minimap (30.11.2026: only the first of
 			-- four ponds was on the world map) - the next one large and gold, lately visited / used up ones grey
@@ -564,13 +579,14 @@ local function buildMinimap()
 	-- an objective loop is not drawn (the game's quest areas show kill / collect places better): no line, and
 	-- no symbol in the middle of the area either
 	if not showLoop(w) then return end
+	if prog.path ~= w.path then prog.path, prog.j = w.path, 2 end
 	if w.path and w.path[1] then
 		local m, lx, ly = w.path[1], nil, nil
 		for j = 2, #w.path - 1, 2 do
 			local x, y = w.path[j], w.path[j + 1]
 			if not lx or (x - lx) ^ 2 + (y - ly) ^ 2 >= MINI_TRAIL * MINI_TRAIL or j >= #w.path - 2 then
 				local cont, wx, wy = worldOf(m, x, y)
-				if cont then miniPath[#miniPath + 1] = { cont, wx, wy } end
+				if cont then miniPath[#miniPath + 1] = { cont, wx, wy, j } end
 				lx, ly = x, y
 			end
 		end
@@ -668,11 +684,23 @@ local function placeMinimap()
 			if rotate then ex, ny = ex * cs + ny * sn, -ex * sn + ny * cs end
 			return ex * perYard, ny * perYard
 		end
-		-- the way: pieces at least MINI_GAP pixels long, only near the visible circle (the mask cuts the rest)
-		local lx, ly, lin
+		-- the player's progress along the way: the nearest way point ahead within PROG_NEAR yards
+		local best, bestD, seen = nil, PROG_NEAR * PROG_NEAR, 0
+		for _, pt in ipairs(miniPath) do
+			if pt[1] == pc and pt[4] >= prog.j then
+				local d = (pt[2] - px) ^ 2 + (pt[3] - py) ^ 2
+				if d < bestD then best, bestD = pt[4], d end
+				seen = seen + 1
+				if seen >= PROG_AHEAD then break end
+			end
+		end
+		if best then prog.j = best end
+		-- the way from the player on: pieces at least MINI_GAP pixels long, only near the visible circle (the mask
+		-- cuts the rest)
+		local lx, ly, lin = 0, 0, true
 		local near = (r * 1.3) ^ 2
 		for _, pt in ipairs(miniPath) do
-			if pt[1] == pc then
+			if pt[1] == pc and pt[4] >= prog.j then
 				local x, y = screen(pt)
 				local inside = x * x + y * y <= near
 				if not lx then
