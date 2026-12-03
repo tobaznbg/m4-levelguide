@@ -1270,6 +1270,13 @@ local function build()
 	local function ground(a) win:SetBackdropColor(0, 0, 0, a); if win.portrait then win.portrait:SetBackdropColor(0, 0, 0, a) end end
 	win:SetScript("OnEnter", function() ground(0.6) end)
 	win:SetScript("OnLeave", function(self) if not self:IsMouseOver() then ground(0.35) end end)
+	-- a click on the window opens the quest log at the step's quest (03.12.2026: "wenn ich auf die Headline drücke,
+	-- kommt nicht der Questlog"); its buttons keep their own clicks
+	win:SetScript("OnMouseUp", function(self, button)
+		if button ~= "LeftButton" or self.isMoving then return end
+		local s = steps and G and steps[G.idx or 0]
+		if s and s.q and ns.OpenQuest then ns.OpenQuest(s.q) end
+	end)
 	win:SetClampedToScreen(true)
 	win:EnableMouse(true); win:SetMovable(true); win:RegisterForDrag("LeftButton")
 	win:SetScript("OnDragStart", win.StartMoving)

@@ -176,6 +176,7 @@ local function openQuest(q)
 	end
 	if QuestMapFrame_OpenToQuestDetails then pcall(QuestMapFrame_OpenToQuestDetails, q) end
 end
+ns.OpenQuest = openQuest   -- (the navi window's click too, Guide.lua)
 local frame, heads, rows = nil, {}, {}
 local refresh, nav
 
