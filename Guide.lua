@@ -686,6 +686,12 @@ end
 local function findAway()
 	if not (steps and G) or dRun then return nil end
 	local s, w = steps[G.idx], steps[G.idx - 1]
+	-- the area around all spawn points (QuestArea.lua, 04.12.2026): away while outside it - the step stays shown
+	if s and s.k == "objective" and not stateDone(s) and ns.QuestArea and ns.QuestArea.Of(s) then
+		local st = ns.QuestArea.Update(s)
+		return st and st.away and G.idx or nil
+	end
+	if ns.QuestArea then ns.QuestArea.cur = nil end
 	if not (s and s.k == "objective" and w and w.k == "travel" and w.path and w.path[1]) or stateDone(s) then return nil end
 	local d = areaDist(s)
 	if not d then return away end
@@ -1557,6 +1563,14 @@ local function build()
 			return
 		end
 		if not s then win.arrow:Hide(); win.dist:SetText(""); return end
+		-- in the quest area nothing, away from it the distance to where something is still missing (QuestArea.lua)
+		local qa = ns.QuestArea and ns.QuestArea.cur
+		if qa and qa.s == s then
+			win.arrow:Hide()
+			win.dist:SetText(qa.away and qa.td and fmtDist(qa.td) or "")
+		else
+			qa = nil
+		end
 		-- collecting (the website sends t and the places pts): the arrow leads to the nearest place not visited in
 		-- the last SPAWN_AGAIN seconds (a place passed within SPAWN_YD counts as visited - looted or empty)
 		if s.k == "objective" and s.t ~= "kill" and s.pts and s.pts[1] then
@@ -1595,12 +1609,14 @@ local function build()
 					if bd < SPAWN_YD then visitedPts[bk] = now end
 					local _, bb = vec(pm, qx, qy, s.pts[best], s.pts[best + 1])
 					local facing = GetPlayerFacing and GetPlayerFacing()
+					if qa then return end
 					if facing and bb then win.arrow:SetRotation(bb - facing); win.arrow:Show() else win.arrow:Hide() end
 					win.dist:SetText(fmtDist(bd))
 					return
 				end
 			end
 		end
+		if qa then return end
 		local m, x, y = aim(s)
 		local px, py
 		if m and x then px, py = playerOn(m) end
@@ -2195,6 +2211,7 @@ fill = function()
 		head = s.k == "accept" and "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:-1|t Gleich hier annehmen"
 			or "|TInterface\\GossipFrame\\ActiveQuestIcon:13:13:0:-1|t Gleich hier abgeben"
 	end
+	if (s.cls or ns.IsClassQuest(s.q)) and ns.ClassTag then head = head .. "  ·  " .. ns.ClassTag() end
 	win.head:SetText(head)
 	-- the item line below says it (02.12.2026: "(startet mit einem Gegenstand) kann weg")
 	name = name:gsub("%s*%(startet mit einem Gegenstand%)", "")
@@ -2622,6 +2639,36 @@ ns.GuideNav = {
 
 -- for the map route (MapRoute.lua): the plan's steps and the current step
 ns.GuideState = function() return steps, G and shownIdx(), plan and plan.id end
+-- class quests (04.12.2026: the plan marks them with cls = true, CONTRACT section 2): the planner plans them as a must
+-- (totems, poisons, abilities), so they are marked - the class symbol and "Klassenquest" in the class colour
+do
+	-- (no locals here: Guide.lua is at Lua's 200 locals - 04.12.2026 two more stopped the whole file from loading)
+	ns.classSet = { set = {} }
+	ns.IsClassQuest = function(q)
+		if not (q and steps) then return false end
+		local cs = ns.classSet
+		if cs.of ~= steps then
+			cs.of, cs.set = steps, {}
+			for _, s in ipairs(steps) do if s.cls and s.q then cs.set[s.q] = true end end
+		end
+		return cs.set[q] or false
+	end
+	-- the class symbol as a text icon (size in px)
+	ns.ClassIcon = function(size)
+		local _, cls = UnitClass("player")
+		local tc = cls and rawget(_G, "CLASS_ICON_TCOORDS") and CLASS_ICON_TCOORDS[cls]
+		if not tc then return "" end
+		size = size or 14
+		return ("|TInterface/WorldStateFrame/Icons-Classes:%d:%d:0:0:256:256:%d:%d:%d:%d|t"):format(size, size,
+			tc[1] * 256, tc[2] * 256, tc[3] * 256, tc[4] * 256)
+	end
+	ns.ClassTag = function()
+		local _, cls = UnitClass("player")
+		local c = cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
+		local hex = c and ("%02x%02x%02x"):format(c.r * 255, c.g * 255, c.b * 255) or "ffd100"
+		return ns.ClassIcon(13) .. " |cff" .. hex .. "Klassenquest|r"
+	end
+end
 -- the guide shown (MapRoute.lua: its mobs and drop chances for the nameplates)
 ns.CurrentPlan = function() return plan end
 -- for the plan window (PlanView.lua) and the minimap button (Minimap.lua)

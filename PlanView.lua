@@ -88,7 +88,8 @@ local function entries()
 		row = row + 1
 		out[#out + 1] = {
 			key = from, i = t, from = from, walk = walk, s = s,
-			name = ("%d. %s"):format(row, api() and api().stepLine(s) or (s.n or s.k)),
+			name = ("%d. %s"):format(row, api() and api().stepLine(s) or (s.n or s.k))
+				.. ((s.cls and ns.ClassIcon) and ("  " .. ns.ClassIcon(13)) or ""),   -- a class quest (04.12.2026)
 			value = sec >= 60 and fmt(sec) or "",
 			color = (t < idx and GREY) or ((idx >= from and idx <= t) and GREEN) or nil,
 		}
@@ -258,6 +259,7 @@ showStep = function(data, layer)
 		if #lines > 0 then lines[#lines + 1] = " " end
 		lines[#lines + 1] = "|cffffd100Plan:|r " .. extra
 	end
+	if s.cls and ns.ClassTag then lines[#lines + 1] = ns.ClassTag() .. " |cff8a8a8a– Pflicht im Plan (Fähigkeit / Totem / Gift), nicht überspringen|r" end
 	if s.kills and not (extra and extra:find("Kills")) then lines[#lines + 1] = ("|cffffd100Kills laut Plan:|r ca. %d"):format(s.kills) end
 	if s.xp then lines[#lines + 1] = ("|cffffd100XP:|r %d"):format(s.xp) end
 	local mobs = (s.k == "objective" or s.k == "grind") and mobList(s.q) or {}
@@ -539,6 +541,107 @@ C_Timer.NewTicker(2, function()
 	if seq ~= recSeq then recSeq = seq; refreshRec() end
 end)
 
+-- the kill counter (03.12.2026: "einen Reiter, welche NPCs man wie oft getötet hat"): per character in
+-- M4LevelGuideDB.kills[charKey] = { total, mobs = { [id or name] = { id, n = name, c = count, t = last, z = zone } } };
+-- counted by Recorder.lua (ns.CountKill) for every kill it sees; the tab lists them by zone, the most killed first
+local K = {}
+do
+	local function store()
+		M4LevelGuideDB = M4LevelGuideDB or {}
+		M4LevelGuideDB.kills = M4LevelGuideDB.kills or {}
+		local key = (M4LG_CharKey and M4LG_CharKey()) or ((UnitName("player") or "?") .. "-" .. (GetRealmName() or "?"))
+		local k = M4LevelGuideDB.kills[key]
+		if not k then k = { total = 0, mobs = {} }; M4LevelGuideDB.kills[key] = k end
+		return k
+	end
+	function ns.CountKill(id, name)
+		if not id and not name then return end
+		local k = store()
+		local mk = id and ("i" .. id) or ("n" .. name)
+		local m = k.mobs[mk]
+		if not m then m = { id = id, c = 0 }; k.mobs[mk] = m end
+		if name then m.n = name end
+		m.c = m.c + 1
+		m.t = GetServerTime()
+		local z = GetRealZoneText and GetRealZoneText()
+		if z and z ~= "" then m.z = z end
+		k.total = (k.total or 0) + 1
+		if K.split and K.split.list and K.split.list:IsVisible() then K.refresh() end
+	end
+
+	function K.entries()
+		local k = store()
+		local out = { { key = "stats", name = "Übersicht", color = GREEN, value = tostring(k.total or 0) } }
+		local zones, zsum = {}, {}
+		for mk, m in pairs(k.mobs) do
+			local z = m.z or "Unbekanntes Gebiet"
+			zones[z] = zones[z] or {}
+			table.insert(zones[z], { key = mk, m = m, name = m.n or ("NPC " .. tostring(m.id)), value = tostring(m.c) })
+			zsum[z] = (zsum[z] or 0) + m.c
+		end
+		local order = {}
+		for z in pairs(zones) do order[#order + 1] = z end
+		table.sort(order, function(a, b) return zsum[a] > zsum[b] end)
+		for _, z in ipairs(order) do
+			out[#out + 1] = { header = z, key = "z" .. z, meta = tostring(zsum[z]) }
+			table.sort(zones[z], function(a, b) if a.m.c ~= b.m.c then return a.m.c > b.m.c end return a.name < b.name end)
+			for _, e in ipairs(zones[z]) do out[#out + 1] = e end
+		end
+		return out
+	end
+
+	function K.show(data, card)
+		local c = K.card
+		if not c then
+			c = {}
+			K.card = c
+			c.title = card:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+			c.title:SetPoint("TOPLEFT", 20, -18)
+			c.title:SetPoint("RIGHT", card, "RIGHT", -20, 0)
+			c.title:SetJustifyH("LEFT")
+			c.sub = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+			c.sub:SetPoint("TOPLEFT", c.title, "BOTTOMLEFT", 0, -4)
+			c.body = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+			c.body:SetPoint("TOPLEFT", c.sub, "BOTTOMLEFT", 0, -14)
+			c.body:SetPoint("RIGHT", card, "RIGHT", -20, 0)
+			c.body:SetJustifyH("LEFT")
+			c.body:SetJustifyV("TOP")
+			c.body:SetSpacing(4)
+		end
+		if K.split and K.split.empty then K.split.empty:Hide() end
+		local k = store()
+		local m = data and data.m
+		local G_ = "|cffffd100"
+		if m then
+			c.title:SetText(m.n or ("NPC " .. tostring(m.id)))
+			c.sub:SetText(m.id and ("NPC-ID " .. m.id) or "")
+			local share = (k.total or 0) > 0 and (m.c * 100 / k.total) or 0
+			c.body:SetText(table.concat({
+				G_ .. "Getötet:|r " .. m.c .. "×",
+				G_ .. "Anteil an allen Kills:|r " .. ("%.1f %%"):format(share),
+				G_ .. "Gebiet:|r " .. (m.z or "?"),
+				G_ .. "Zuletzt:|r " .. (m.t and date("%d.%m.%Y %H:%M", m.t) or "?"),
+			}, "\n"))
+		else
+			c.title:SetText("Kills")
+			c.sub:SetText(UnitName("player") or "")
+			local n, top = 0, nil
+			for _, x in pairs(k.mobs) do n = n + 1; if not top or x.c > top.c then top = x end end
+			c.body:SetText(table.concat({
+				G_ .. "Kills gesamt:|r " .. (k.total or 0),
+				G_ .. "Verschiedene NPCs:|r " .. n,
+				G_ .. "Meistgetötet:|r " .. (top and ((top.n or ("NPC " .. tostring(top.id))) .. " (" .. top.c .. "×)") or "–"),
+				"",
+				"|cff8a8a8aGezählt ab Version 0.28.0, pro Charakter.|r",
+			}, "\n"))
+		end
+	end
+
+	function K.refresh()
+		if K.split then K.split.SetEntries(K.entries()) end
+	end
+end
+
 local function build()
 	win = ns.NativeWindow.New({ name = "M4LGPlanFrame", title = "m4 Levelplan", icon = "Interface\\Icons\\INV_Misc_Map_01",
 		width = 760, height = 560 })
@@ -559,6 +662,10 @@ local function build()
 			filter = { options = recFilterOpts, get = function() return rfilter end,
 				set = function(k) rfilter = k; refreshRec() end } })
 	end, onShow = refreshRec })
+	win:AddTab({ key = "kills", title = "Kills", icon = "Interface\\Icons\\Ability_DualWield", build = function(page)
+		K.split = ns.NativeWindow.Split(page, { listWidth = 340, onSelect = K.show,
+			cardAtlas = "Profession-background-card-leatherworking" })
+	end, onShow = K.refresh })
 end
 
 -- jump: select the current step in the list (opening, or the step changed)

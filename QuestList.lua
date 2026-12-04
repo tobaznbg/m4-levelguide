@@ -717,7 +717,9 @@ local function fillRow(b, e, g, textOnly)
 	b.clock:SetShown(e.later and true or false)
 	local tw = W - 4 - TX - (b.item:IsShown() and 32 or 4)
 	if not textOnly then b.title:SetWidth(tw) end
-	b.title:SetText(trackerTitle(e.q, e.title, e.level))
+	-- a class quest of the plan: the class symbol after the name (04.12.2026)
+	local cq = e.q and ns.IsClassQuest and ns.IsClassQuest(e.q)
+	b.title:SetText(trackerTitle(e.q, e.title, e.level) .. (cq and ns.ClassIcon and ("  " .. ns.ClassIcon(14)) or ""))
 	titleColor(b, b:IsMouseOver())
 	local list = rowLines(e)
 	if textOnly then

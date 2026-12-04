@@ -256,6 +256,8 @@ local function noteLevel(unit)
 		local l = UnitLevel(unit)
 		if l and not secret(l) and l > 0 then levels[g] = l end
 		classes[g] = classes[g] or unitCls(unit)
+		local n = UnitName(unit)   -- (the kill counter's name)
+		if n and not secret(n) then ns.mobName = ns.mobName or {}; ns.mobName[g] = n end
 	end
 end
 
@@ -276,7 +278,7 @@ local function noteKillSpot(id, guid, m, x, y)
 	if nKillSpots > 200 then wipe(killSpots); nKillSpots = 0 end
 end
 
-local function recordKill(guid, d)
+local function recordKill(guid, d, name)
 	local id = guid and npcID(guid)
 	local m, x, y = where()
 	lastKillAt = now()
@@ -285,7 +287,11 @@ local function recordKill(guid, d)
 		c = guid and classes[guid], m = m, x = x, y = y })
 	noteKillSpot(id, guid, m, x, y)
 	if guid then levels[guid], classes[guid] = nil, nil end
-	if ns.onKill then pcall(ns.onKill, id) end   -- the guide: a place of a collect objective is done
+	if ns.onKill then pcall(ns.onKill, id) end
+	-- the kill counter (plan window, tab "Kills")
+	local mn = ns.mobName
+	if ns.CountKill then pcall(ns.CountKill, id, name or (guid and mn and mn[guid])) end
+	if guid and mn then mn[guid] = nil end   -- the guide: a place of a collect objective is done
 end
 
 local function killed(guid)
@@ -364,15 +370,15 @@ local function onXPMessage(msg)
 		noteLevel("target")
 		local t0 = fights[guid]
 		fights[guid] = false
-		recordKill(guid, t0 and round(now() - t0, 1) or nil)
+		recordKill(guid, t0 and round(now() - t0, 1) or nil, name)
 	else
-		recordKill(nil, nil)
+		recordKill(nil, nil, name)
 	end
 end
 
 local function clearFights()
 	for g, v in pairs(fights) do
-		if v == false or (now() - v) > 120 then fights[g] = nil; levels[g] = nil; classes[g] = nil end
+		if v == false or (now() - v) > 120 then fights[g] = nil; levels[g] = nil; classes[g] = nil; if ns.mobName then ns.mobName[g] = nil end end
 	end
 end
 

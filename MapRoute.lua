@@ -22,7 +22,8 @@ local AIR_THIN = 0.35   -- its width against the way's (much thinner)   -- draw:
 local PROG_NEAR, PROG_AHEAD = 35, 80   -- yards to a path point that count as there; path points looked at ahead
 local FRAME_LEVEL = 2014                     -- Questie: paths 2015, icons from 2016 on
 local COLOR = {
-	travel = { 1, 0.78, 0.2 }, objective = { 0.35, 0.75, 1 },
+	-- objectives white like the later walks (04.12.2026: "das Blau ist zu heftig, mach es weiß - sonst wirkt es aktiv")
+	travel = { 1, 0.78, 0.2 }, objective = { 0.86, 0.88, 0.94 },
 	accept = { 1, 0.85, 0 }, turnin = { 0.25, 1, 0.4 }, learn = { 1, 1, 1 }, hearth = { 1, 1, 1 },
 }
 -- the walks of later steps: silver, the current one gold (30.11.2026: "das sollten zwei farben sein" - thick and
@@ -35,6 +36,9 @@ local function stepColor(s, i)
 	return COLOR[s.k]
 end
 local UL, LL = UPPER_LEFT_VERTEX or 1, LOWER_LEFT_VERTEX or 2
+-- soft lines (04.12.2026: "wie original, geglättet und mit Glow, nicht so pixelig"): white across the line with soft
+-- edges, and a wide faint glow under it (media/*.tga, white with alpha across the line)
+local SOFT, GLOW = "Interface/AddOns/m4-levelguide/media/line_soft", "Interface/AddOns/m4-levelguide/media/line_glow"
 local UR, LR = UPPER_RIGHT_VERTEX or 3, LOWER_RIGHT_VERTEX or 4
 
 local overlay, W, H, scale, shownMap
@@ -86,7 +90,7 @@ local function canvasXY(m, x, y)
 end
 
 -- drawing ------------------------------------------------------------------------------------------------------
-local function quad(x1, y1, x2, y2, half, c, a)
+local function quad(x1, y1, x2, y2, half, c, a, tex)
 	local dx, dy = x2 - x1, y2 - y1
 	local len = math.sqrt(dx * dx + dy * dy)
 	if len < 0.01 or nQuad >= MAX_QUADS then return end
@@ -109,6 +113,32 @@ local function quad(x1, y1, x2, y2, half, c, a)
 	t:SetVertexOffset(UR, elx - maxX, minY - ely)
 	t:SetVertexOffset(LL, srx - minX, maxY - sry)
 	t:SetVertexOffset(LR, erx - maxX, maxY - ery)
+	t:SetTexture(tex or "Interface/BUTTONS/WHITE8X8")
+	t:SetVertexColor(c[1], c[2], c[3], a)
+	t:Show()
+end
+
+-- a filled triangle (a quad with two corners on one point), from the same pool as the lines
+local function tri(ax, ay, bx, by, cx, cy, c, a)
+	if nQuad >= MAX_QUADS then return end
+	nQuad = nQuad + 1
+	local t = quads[nQuad]
+	if not t then
+		t = overlay:CreateTexture(nil, "ARTWORK")
+		t:SetTexture("Interface/BUTTONS/WHITE8X8")
+		quads[nQuad] = t
+	end
+	local minX, maxX = math.min(ax, bx, cx), math.max(ax, bx, cx)
+	local minY, maxY = math.min(ay, by, cy), math.max(ay, by, cy)
+	if maxX - minX < 0.01 or maxY - minY < 0.01 then nQuad = nQuad - 1 return end
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", overlay, "TOPLEFT", minX, -minY)
+	t:SetPoint("BOTTOMRIGHT", overlay, "TOPLEFT", maxX, -maxY)
+	t:SetVertexOffset(UL, ax - minX, minY - ay)
+	t:SetVertexOffset(UR, bx - maxX, minY - by)
+	t:SetVertexOffset(LL, cx - minX, maxY - cy)
+	t:SetVertexOffset(LR, cx - maxX, maxY - cy)
+	t:SetTexture("Interface/BUTTONS/WHITE8X8")
 	t:SetVertexColor(c[1], c[2], c[3], a)
 	t:Show()
 end
@@ -200,12 +230,27 @@ local ICON = {
 local KIND_TEXT = { accept = "Annehmen", turnin = "Abgeben", objective = "Questziel", learn = "Flugpunkt lernen",
 	hearth = "Ruhestein", travel = "Laufen" }
 
+-- "[12] " before a quest's name (04.12.2026: "beim Drüberfahren bitte auch das Level in eckigen Klammern"): the
+-- quest's own level (quest log, else the game's quest data), else the level the plan expects the player at
+local function questLevel(q, planned)
+	local l
+	if q and C_QuestLog then
+		local idx = C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q)
+		local info = idx and C_QuestLog.GetInfo and C_QuestLog.GetInfo(idx)
+		l = info and info.level
+		if (not l or l <= 0) and C_QuestLog.GetQuestDifficultyLevel then l = C_QuestLog.GetQuestDifficultyLevel(q) end
+	end
+	if not l or l <= 0 then l = planned end
+	return l and l > 0 and ("[" .. l .. "] ") or ""
+end
+
 local function markerTooltip(self)
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 	for k, s in ipairs(self.entries or {}) do
 		local c = COLOR[s.k] or { 1, 1, 1 }
 		GameTooltip:AddLine(("Schritt %d: %s"):format(s.i, KIND_TEXT[s.k] or s.k), c[1], c[2], c[3])
-		GameTooltip:AddLine((s.n or "?") .. (s.npc and (" – " .. s.npc) or ""), 1, 1, 1, true)
+		GameTooltip:AddLine((s.q and questLevel(s.q, s.lvl) or "") .. (s.n or "?") .. (s.npc and (" – " .. s.npc) or ""), 1, 1, 1, true)
+		if s.cls and ns.ClassTag then GameTooltip:AddLine(ns.ClassTag()) end
 		if k >= 8 then break end
 	end
 	GameTooltip:Show()
@@ -319,7 +364,7 @@ local function laterTurnins(steps, idx)
 					end
 					if not g then g = { x = x, y = y, entries = {} }; groups[#groups + 1] = g end
 					local title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(s.q) or s.n or "?"
-					g.entries[#g.entries + 1] = { i = j, title = title, npc = s.npc,
+					g.entries[#g.entries + 1] = { i = j, title = questLevel(s.q, s.lvl) .. title, npc = s.npc,
 						inText = (fmt and secs > 0) and fmt(secs) or nil }
 				end
 			end
@@ -380,9 +425,47 @@ local function draw()
 				end
 				polyline(path, cur and half * 1.6 or half, c, a, gap, cur and gold or nil, (not cur) and gold or nil)
 			end
+			-- the quest area (QuestArea.lua, 04.12.2026): the hull around all spawn points, faint white; red when it
+			-- was left, with the way from the player to where something is still missing
+			-- (also the area the current walk leads to: it is the walk's destination - 04.12.2026, no dot for it)
+			local qa = (cur or (i == idx + 1 and steps[idx].k == "travel")) and s.k == "objective" and ns.QuestArea
+				and ns.QuestArea.Of(s) or nil
+			local qst = qa and cur and ns.QuestArea.cur or nil
+			if qst and qst.s ~= s then qst = nil end
+			if qa then
+				local away = qst and qst.away
+				-- gold: the area of the current step (04.12.2026: "ich steh drin, es ist aktiv, warum weiß?"), white: the
+				-- area the walk leads to, red: left
+				local col = away and AWAY_COLOR or (cur and COLOR.travel) or COLOR.objective
+				local P = {}
+				for _, v in ipairs(qa.poly) do
+					local mx, my = ns.QuestArea.ToMap(qa.cont, v[1], v[2], shownMap)
+					if mx then P[#P + 1] = { mx * W, my * H } end
+				end
+				if #P == #qa.poly and #P >= 3 then
+					local cx, cy = 0, 0
+					for _, v in ipairs(P) do cx, cy = cx + v[1], cy + v[2] end
+					cx, cy = cx / #P, cy / #P
+					for k = 1, #P do
+						local a1, b1 = P[k], P[k % #P + 1]
+						-- only the outline (04.12.2026: "dünner und NICHT ausfüllen"), soft with a glow
+						quad(a1[1], a1[2], b1[1], b1[2], half * 4, col, away and 0.35 or 0.25, GLOW)
+						quad(a1[1], a1[2], b1[1], b1[2], half * 1.3, col, away and 1 or 0.85, SOFT)
+					end
+				end
+				if away and qst.target and qst.px then
+					local x1, y1 = ns.QuestArea.ToMap(qa.cont, qst.px, qst.py, shownMap)
+					local x2, y2 = ns.QuestArea.ToMap(qa.cont, qst.target[1], qst.target[2], shownMap)
+					if x1 and x2 then
+						quad(x1 * W, y1 * H, x2 * W, y2 * H, half * 4, AWAY_COLOR, 0.35, GLOW)
+						quad(x1 * W, y1 * H, x2 * W, y2 * H, half * 1.6, AWAY_COLOR, 1, SOFT)
+					end
+				end
+			end
 			-- the current collecting step: each of its places, as on the minimap (30.11.2026: only the first of
 			-- four ponds was on the world map) - the next one large and gold, lately visited / used up ones grey
-			local spotsHere = cur and s.k == "objective" and s.t ~= "kill" and s.pts and s.pts[1]
+			-- (04.12.2026: the spawn dots are out - "die weißen Punkte darin kommen raus"; the area shows the place)
+			local spotsHere = false
 			if spotsHere then
 				local sp = ns.spots and ns.spots.idx == i and ns.spots or nil
 				local now = GetTime()
@@ -392,7 +475,7 @@ local function draw()
 						local k = j / 2
 						local seen = sp and sp.visited[k]
 						local col = COLOR.objective
-						local big = sp and sp.target == k
+						local big = qa and (qst and qst.away and qst.target and qst.target.k == k) or (not qa and sp and sp.target == k)
 						if big then col = { 1, 0.85, 0.1 } elseif seen and now - seen <= (sp.again or 300) then col = { 0.5, 0.5, 0.5 } end
 						nDot = nDot + 1
 						local d = dot(nDot)
@@ -400,7 +483,7 @@ local function draw()
 						d:SetSize(size, size)
 						d:ClearAllPoints()
 						d:SetPoint("CENTER", overlay, "TOPLEFT", x, -y)
-						d.icon:SetTexture(CIRCLE)
+						d.icon:SetTexture(CIRCLE); d.icon:SetDesaturated(false)
 						d.icon:SetVertexColor(col[1], col[2], col[3], 1)
 						d.glow:SetSize(size * 1.7, size * 1.7)
 						d.glow:SetVertexColor(1, 1, 1, 0.45)
@@ -410,7 +493,7 @@ local function draw()
 					end
 				end
 			end
-			if s.m and s.x and s.k ~= "travel" and c and not spotsHere then
+			if s.m and s.x and s.k ~= "travel" and c and not spotsHere and not qa then
 				local x, y = canvasXY(s.m, s.x, s.y)
 				if x then
 					local g
@@ -422,8 +505,10 @@ local function draw()
 						g = { x = x, y = y, entries = {}, kind = s.k, c = c, a = a, cur = false }
 						groups[#groups + 1] = g
 					end
-					g.entries[#g.entries + 1] = { i = i, k = s.k, n = s.n, npc = s.npc }
-					if cur then g.cur = true end
+					g.entries[#g.entries + 1] = { i = i, k = s.k, n = s.n, npc = s.npc, q = s.q, lvl = s.lvl, cls = s.cls }
+					-- the place the current walk leads to counts as current too: gold, not grey (04.12.2026: "das folgende Quest
+					-- kann schon gold sein")
+					if cur or (i == idx + 1 and steps[idx].k == "travel") then g.cur = true end
 				end
 			end
 		end
@@ -432,14 +517,19 @@ local function draw()
 			local d = dot(nDot)
 			-- the symbol of the next thing to do there; only the current destination is large and glows
 			local size = g.cur and dotSize * 1.5 or dotSize
+			-- a plain dot (objective) much smaller than the game symbols (04.12.2026: "den Kreis kleiner!!")
+			if not ICON[g.kind] then size = size * 0.45 end
 			d:SetSize(size, size)
 			d:ClearAllPoints()
 			d:SetPoint("CENTER", overlay, "TOPLEFT", g.x, -g.y)
 			local icon = ICON[g.kind]
 			if icon then
 				d.icon:SetTexture(icon)
+				-- planned (not the current destination): ! and ? white, like the later walks (04.12.2026)
+				d.icon:SetDesaturated(not g.cur)
 				d.icon:SetVertexColor(1, 1, 1, g.cur and 1 or math.min(1, g.a + 0.15))
 			else
+				d.icon:SetDesaturated(false)
 				d.icon:SetTexture(CIRCLE)
 				d.icon:SetVertexColor(g.c[1], g.c[2], g.c[3], g.cur and 1 or math.min(1, g.a + 0.1))
 			end
@@ -477,6 +567,7 @@ local miniFrame, miniMask, miniIcon
 local miniLines, miniUsed = {}, 0
 local miniPath, miniDest = {}, nil   -- world points { cont, wx, wy } of the way; destination { cont, wx, wy, kind }
 local miniColor = COLOR.travel
+local miniArea = nil   -- the quest area the current walk leads to (QuestArea.lua): drawn instead of a destination dot
 local miniPreview = false   -- the way shown is the next step's (this one has none): no blue line to it
 local lastMiniKey, lastPlace
 -- collecting: the places of the objects / mobs (step's pts) as dots - the next one (ns.spots.target, from
@@ -527,7 +618,7 @@ local function miniLine(i)
 end
 
 -- a line piece between two points in minimap pixels from the center (y up)
-local function miniSegment(x1, y1, x2, y2, r, c)
+local function miniSegment(x1, y1, x2, y2, r, c, alpha, thin, tex)
 	local dx, dy = x2 - x1, y2 - y1
 	local len = math.sqrt(dx * dx + dy * dy)
 	if len < 0.5 then return end
@@ -535,7 +626,7 @@ local function miniSegment(x1, y1, x2, y2, r, c)
 	local t = miniLine(miniUsed)
 	-- to y-down coordinates from the top left corner, as the quad code wants them
 	local ax, ay, bx, by = r + x1, r - y1, r + x2, r - y2
-	local hw = MINI_HALF * (c == AIR and AIR_THIN or 1)
+	local hw = MINI_HALF * (c == AIR and AIR_THIN or 1) * (thin or 1)
 	local nx, ny = -(by - ay) / len * hw, (bx - ax) / len * hw
 	local slx, sly, srx, sry = ax + nx, ay + ny, ax - nx, ay - ny
 	local elx, ely, erx, ery = bx + nx, by + ny, bx - nx, by - ny
@@ -549,7 +640,30 @@ local function miniSegment(x1, y1, x2, y2, r, c)
 	t:SetVertexOffset(LL, srx - minX, maxY - sry)
 	t:SetVertexOffset(LR, erx - maxX, maxY - ery)
 	c = c or miniColor
-	t:SetVertexColor(c[1], c[2], c[3], 0.95)
+	-- white / silver much fainter on the minimap (03.12.2026: "die weiße Linie verwirrt Spieler - Gold ist perfekt")
+	local white = c == LATER_WAY or c == COLOR.learn or c == COLOR.hearth
+	t:SetTexture(tex or "Interface/BUTTONS/WHITE8X8")
+	t:SetVertexColor(c[1], c[2], c[3], alpha or (white and 0.15 or 0.95))
+	t:Show()
+end
+
+-- a filled triangle in minimap pixels from the center (y up), cut to the round minimap
+local function miniTri(ax, ay, bx, by, cx, cy, r, c, a)
+	ax, ay, bx, by, cx, cy = r + ax, r - ay, r + bx, r - by, r + cx, r - cy
+	local minX, maxX = math.min(ax, bx, cx), math.max(ax, bx, cx)
+	local minY, maxY = math.min(ay, by, cy), math.max(ay, by, cy)
+	if maxX - minX < 0.2 or maxY - minY < 0.2 then return end
+	miniUsed = miniUsed + 1
+	local t = miniLine(miniUsed)
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", miniFrame, "TOPLEFT", minX, -minY)
+	t:SetPoint("BOTTOMRIGHT", miniFrame, "TOPLEFT", maxX, -maxY)
+	t:SetVertexOffset(UL, ax - minX, minY - ay)
+	t:SetVertexOffset(UR, bx - maxX, minY - by)
+	t:SetVertexOffset(LL, cx - minX, maxY - cy)
+	t:SetVertexOffset(LR, cx - maxX, maxY - cy)
+	t:SetTexture("Interface/BUTTONS/WHITE8X8")
+	t:SetVertexColor(c[1], c[2], c[3], a)
 	t:Show()
 end
 
@@ -563,7 +677,7 @@ local function buildMinimap()
 	lastMiniKey, lastPlace = key, nil
 	wipe(miniPath)
 	wipe(miniSpots)
-	miniDest, miniSpotFor = nil, nil
+	miniDest, miniSpotFor, miniArea = nil, nil, nil
 	if not (on and steps and idx and steps[idx]) then return end
 	local s = steps[idx]
 	if s.k == "objective" and s.t ~= "kill" and s.pts and s.pts[1] then
@@ -621,11 +735,16 @@ local function buildMinimap()
 			if steps[j].m and steps[j].x and steps[j].k ~= "travel" then d = steps[j] break end
 		end
 	end
-	if d.m and d.x then
+	local darea = d.k == "objective" and ns.QuestArea and ns.QuestArea.Of(d)
+	if darea then
+		miniArea = darea   -- (04.12.2026: "was ist der fette weiße Kreis?" - the area is the destination, not a dot)
+	elseif d.m and d.x then
 		local cont, wx, wy = worldOf(d.m, d.x, d.y)
 		local di
 		for j = idx, math.min(#steps, idx + 8) do if steps[j] == d then di = j break end end
-		if cont then miniDest = { cont, wx, wy, d.k, stepColor(d, di) == AWAY_COLOR } end
+		-- [6]: the current step's own place (accept / turn-in at an NPC): the last metres get a gold line straight to it
+		-- (04.12.2026: the walk ends ARRIVE_YD before the NPC - the gold line was gone before he stood there)
+		if cont then miniDest = { cont, wx, wy, d.k, stepColor(d, di) == AWAY_COLOR, d == s and d.k ~= "objective" and d.k ~= "travel" } end
 	end
 end
 
@@ -646,13 +765,13 @@ local function placeMinimap()
 	local nVisited = 0
 	if spOn then for _ in pairs(sp.visited) do nVisited = nVisited + 1 end end
 	local placeKey = pc and ("%d:%.1f:%.1f:%.2f:%d:%s:%s:%d"):format(pc, px, py, facing, zoom, tostring(indoor),
-		tostring(spOn and sp.target), nVisited) .. (cave and ":cave" or "") or "none"
+		tostring(spOn and sp.target), nVisited) .. (cave and ":cave" or "") .. (ns.QuestArea and ns.QuestArea.Key() or "") or "none"
 	if placeKey == lastPlace then return end
 	lastPlace = placeKey
 	miniUsed = 0
 	miniIcon:Hide()
 	local spotsUsed = 0
-	if pc and Minimap:IsVisible() and #miniSpots > 0 then
+	if false and pc and Minimap:IsVisible() and #miniSpots > 0 then   -- (04.12.2026: spawn dots out)
 		local yards = miniYards(zoom, indoor)
 		local r = Minimap:GetWidth() / 2
 		local perYard = r / (yards / 2)
@@ -663,7 +782,10 @@ local function placeMinimap()
 				local ex, ny = -(pt[3] - py), pt[2] - px
 				if rotate then ex, ny = ex * cs + ny * sn, -ex * sn + ny * cs end
 				local x, y = ex * perYard, ny * perYard
-				local isNext = spOn and pt[4] == sp.target
+				local qn = ns.QuestArea and ns.QuestArea.cur
+				local isNext
+				if qn then isNext = qn.away and qn.target and qn.target.k == pt[4] or false
+				else isNext = spOn and pt[4] == sp.target end
 				local d = math.sqrt(x * x + y * y)
 				local limit = r - SPOT_NEXT / 2 - 2
 				-- the next place stays on the edge when out of range; the others only inside
@@ -683,7 +805,7 @@ local function placeMinimap()
 					elseif seen and now - seen <= (sp.again or 300) then
 						t:SetSize(SPOT, SPOT); t:SetVertexColor(0.5, 0.5, 0.5, 0.6)
 					else
-						t:SetSize(SPOT, SPOT); t:SetVertexColor(c[1], c[2], c[3], 0.9)
+						t:SetSize(SPOT, SPOT); t:SetVertexColor(c[1], c[2], c[3], 0.6)
 					end
 					t:ClearAllPoints()
 					t:SetPoint("CENTER", Minimap, "CENTER", x, y)
@@ -742,6 +864,7 @@ local function placeMinimap()
 		if miniDest and miniDest[1] == pc then
 			local x, y = screen(miniDest)
 			local d = math.sqrt(x * x + y * y)
+			if miniDest[6] and d > MINI_ICON * 0.6 then miniSegment(0, 0, x, y, r, COLOR.travel) end
 			local limit = r - MINI_ICON / 2 - 2
 			if d > limit and d > 0 then x, y = x / d * limit, y / d * limit end
 			local icon = ICON[miniDest[4]]
@@ -757,10 +880,70 @@ local function placeMinimap()
 			miniIcon:Show()
 		end
 	end
+	-- the quest area (QuestArea.lua): faint white; red when left, with the way to where something is still missing
+	local qst = ns.QuestArea and ns.QuestArea.cur
+	local qarea = qst and qst.area or miniArea
+	local qaway = qst and qst.away
+	if pc and qarea and qarea.cont == pc and Minimap:IsVisible() then
+		local yards = miniYards(zoom, indoor)
+		local r = Minimap:GetWidth() / 2
+		local perYard = r / (yards / 2)
+		local cs, sn = math.cos(facing), math.sin(facing)
+		local function scr(wx, wy)
+			local ex, ny = -(wy - py), wx - px
+			if rotate then ex, ny = ex * cs + ny * sn, -ex * sn + ny * cs end
+			return ex * perYard, ny * perYard
+		end
+		local col = qaway and AWAY_COLOR or (qst and COLOR.travel) or COLOR.objective   -- gold: the current step's area
+		local P = {}
+		for _, v in ipairs(qarea.poly) do local x, y = scr(v[1], v[2]); P[#P + 1] = { x, y } end
+		local cx, cy = scr(qarea.cx, qarea.cy)
+		for k = 1, #P do
+			local a1, b1 = P[k], P[k % #P + 1]
+			-- only the outline, soft with a glow
+			miniSegment(a1[1], a1[2], b1[1], b1[2], r, col, qaway and 0.35 or 0.25, 2.6, GLOW)
+			miniSegment(a1[1], a1[2], b1[1], b1[2], r, col, qaway and 1 or 0.85, 0.9, SOFT)
+		end
+		if qaway and qst.target then
+			local x, y = scr(qst.target[1], qst.target[2])
+			miniSegment(0, 0, x, y, r, AWAY_COLOR, 0.35, 2.6, GLOW)
+			miniSegment(0, 0, x, y, r, AWAY_COLOR, 1, 1.1, SOFT)
+		end
+	end
 	for k = miniUsed + 1, #miniLines do miniLines[k]:Hide() end
 end
 
+-- WoW's own quest areas (the blue blobs) hidden while the guide shows its plan (04.12.2026: "wenn wir das Gebiet
+-- selbst anzeigen, können wir das von WoW ausblenden?"): on the minimap their alphas 0 (once - the game has no
+-- getter to put them back, /reload does), on the world map the blob pins see-through
+-- Only for the quest whose area is active right now (04.12.2026: "nur ausblenden, wenn es jetzt wirklich aktiv ist -
+-- sonst fehlt sie für alle anderen Quests, auch die außerhalb des Plans"): the minimap shows the blob of the focused
+-- (super-tracked) quest - hidden while that is the active quest; the world map's blob pin while it draws that quest.
+local blobsOff = false
+local function blobs()
+	local st = ns.QuestArea and ns.QuestArea.cur
+	local q = st and st.s and st.s.q
+	if M4LevelGuideDB and M4LevelGuideDB.noMapRoute then q = nil end
+	local focus = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
+	local off = q ~= nil and (not focus or focus == 0 or focus == q)
+	if off ~= blobsOff then
+		blobsOff = off
+		for _, f in ipairs({ "SetQuestBlobInsideAlpha", "SetQuestBlobOutsideAlpha", "SetQuestBlobRingAlpha" }) do
+			if Minimap[f] then pcall(Minimap[f], Minimap, off and 0 or 1) end
+		end
+	end
+	if WorldMapFrame and WorldMapFrame.EnumeratePinsByTemplate and WorldMapFrame:IsShown() then
+		pcall(function()
+			for pin in WorldMapFrame:EnumeratePinsByTemplate("QuestBlobPinTemplate") do
+				local pq = rawget(pin, "questID") or rawget(pin, "highlightQuestID")
+				pin:SetAlpha((q and pq == q) and 0 or 1)
+			end
+		end)
+	end
+end
+
 local function minimapTick()
+	blobs()
 	buildMinimap()
 	placeMinimap()
 	-- for reading from the SavedVariables file: points of the way, pieces drawn, the last error
@@ -789,7 +972,8 @@ local function update()
 		spKey = tostring(sp.target) .. "/" .. n
 	end
 	local key = table.concat({ tostring(shownMap), tostring(pid), tostring(idx), math.floor(W), math.floor(H),
-		math.floor(scale * 10), tostring(M4LevelGuideDB and M4LevelGuideDB.noMapRoute), spKey }, ":")
+		math.floor(scale * 10), tostring(M4LevelGuideDB and M4LevelGuideDB.noMapRoute), spKey,
+		ns.QuestArea and ns.QuestArea.Key() or "" }, ":")
 	if key == lastKey then return end
 	lastKey = key
 	local ok, err = pcall(draw)
