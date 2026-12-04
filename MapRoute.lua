@@ -31,6 +31,8 @@ local COLOR = {
 local LATER_WAY = { 0.86, 0.88, 0.94 }
 -- the quest area the player left (Guide.lua: "Zurück ins Questgebiet") is drawn red instead of blue
 local AWAY_COLOR = { 1, 0.25, 0.2 }
+-- the areas of the "Hier auch" quests (Guide.lua ns.alsoSteps): light orange (04.12.2026)
+local ALSO_COLOR = { 1, 0.66, 0.35 }
 local function stepColor(s, i)
 	if ns.GuideAway and i and ns.GuideAway() == i then return AWAY_COLOR end
 	return COLOR[s.k]
@@ -453,6 +455,24 @@ local function draw()
 						quad(a1[1], a1[2], b1[1], b1[2], half * 1.3, col, away and 1 or 0.85, SOFT)
 					end
 				end
+				-- the "Hier auch" quests' areas, light orange and fainter
+				if cur and ns.alsoSteps then
+					for _, t in ipairs(ns.alsoSteps) do
+						local oa = ns.QuestArea.Of(t)
+						local O = {}
+						for _, v in ipairs(oa and oa.poly or {}) do
+							local mx, my = ns.QuestArea.ToMap(oa.cont, v[1], v[2], shownMap)
+							if mx then O[#O + 1] = { mx * W, my * H } end
+						end
+						if oa and #O == #oa.poly and #O >= 3 then
+							for k = 1, #O do
+								local a1, b1 = O[k], O[k % #O + 1]
+								quad(a1[1], a1[2], b1[1], b1[2], half * 4, ALSO_COLOR, 0.18, GLOW)
+								quad(a1[1], a1[2], b1[1], b1[2], half * 1.1, ALSO_COLOR, 0.7, SOFT)
+							end
+						end
+					end
+				end
 				if away and qst.target and qst.px then
 					local x1, y1 = ns.QuestArea.ToMap(qa.cont, qst.px, qst.py, shownMap)
 					local x2, y2 = ns.QuestArea.ToMap(qa.cont, qst.target[1], qst.target[2], shownMap)
@@ -723,6 +743,13 @@ local function buildMinimap()
 				lx, ly = x, y
 			end
 		end
+		-- [5]: the yards still to walk from each point to the way's end (for the shortcut below)
+		local rest = 0
+		for k = #miniPath, 1, -1 do
+			local a, b = miniPath[k], miniPath[k + 1]
+			if b and a[1] == b[1] then rest = rest + math.sqrt((b[2] - a[2]) ^ 2 + (b[3] - a[3]) ^ 2) end
+			a[5] = rest
+		end
 	end
 	-- the destination: where the shown way leads - a walk ends where the next step with a place happens; with no
 	-- way at all, this step's own place
@@ -749,8 +776,60 @@ local function buildMinimap()
 end
 
 -- place way and symbol against the player (only when he moved, turned or zoomed)
+-- Quest givers on the minimap by the plan (04.12.2026: "Quests, die NICHT angenommen werden sollen, wenigstens in der
+-- Minimap rot - das verwirrt mega"). Blizzard's ! can not be changed on Forever: the engine draws them (no frame, no
+-- tracking switch, C_QuestLine gives nothing, Minimap:SetBlipTexture does not exist there). So the plan's accepts of
+-- this part (up to the next flight / hearthstone) get a gold ring around their ! - the others stay plain.
+-- Setting "miniGivers" (Settings.lua).
+local givers = { list = {}, tex = {}, ver = 0, at = -10 }
+local GIVER_RING = "Interface/AddOns/m4-levelguide/media/ring"
+function givers.on()
+	return not (M4LevelGuideDB and M4LevelGuideDB.noMapRoute) and not (ns.Setting and ns.Setting("miniGivers") == false)
+		and ns.GuideState and ns.GuideState() ~= nil
+end
+local function flaggedQ(q)
+	return C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(q) or false
+end
+-- the plan's accepts still to take, once a second
+function givers.refresh()
+	local now = GetTime()
+	if now - givers.at < 1 then return end
+	givers.at = now
+	local on = givers.on()
+	local list = {}
+	local steps, idx = ns.GuideState()
+	if on and steps and idx then
+		local part, byPlace = true, {}
+		for j = idx, #steps do
+			local t = steps[j]
+			if j > idx and (t.k == "fly" or t.k == "hearth") then break end
+			if t.k == "accept" and t.q and t.m and t.x and not t.useItem and not C_QuestLog.GetLogIndexForQuestID(t.q)
+				and not flaggedQ(t.q) then
+				local ready = true
+				for _, pq in ipairs(type(t.pre) == "table" and t.pre or {}) do
+					if not flaggedQ(pq) then ready = false break end
+				end
+				local cont, wx, wy = ready and worldOf(t.m, t.x, t.y)
+				if cont then
+					-- one ! per NPC: gold when any of his is in this part
+					local key = math.floor(wx / 3) .. ":" .. math.floor(wy / 3)
+					if part and not byPlace[key] then
+						byPlace[key] = true
+						list[#list + 1] = { cont, wx, wy, "now" }
+					end
+				end
+			end
+		end
+	end
+	local sig = {}
+	for _, g in ipairs(list) do sig[#sig + 1] = ("%d:%d:%s"):format(g[2], g[3], g[4]) end
+	sig = table.concat(sig, ",")
+	if sig ~= givers.sig then givers.sig, givers.list, givers.ver = sig, list, givers.ver + 1 end
+end
+
 local function placeMinimap()
 	miniSetup()
+	givers.refresh()
 	local m = C_Map.GetBestMapForUnit("player")
 	local p = m and C_Map.GetPlayerMapPosition(m, "player")
 	local pc, px, py
@@ -765,7 +844,8 @@ local function placeMinimap()
 	local nVisited = 0
 	if spOn then for _ in pairs(sp.visited) do nVisited = nVisited + 1 end end
 	local placeKey = pc and ("%d:%.1f:%.1f:%.2f:%d:%s:%s:%d"):format(pc, px, py, facing, zoom, tostring(indoor),
-		tostring(spOn and sp.target), nVisited) .. (cave and ":cave" or "") .. (ns.QuestArea and ns.QuestArea.Key() or "") or "none"
+		tostring(spOn and sp.target), nVisited) .. (cave and ":cave" or "") .. (ns.QuestArea and ns.QuestArea.Key() or "")
+		.. ":g" .. givers.ver .. ":a" .. (ns.alsoSteps and #ns.alsoSteps .. tostring(ns.alsoSteps[1].q) or "") or "none"
 	if placeKey == lastPlace then return end
 	lastPlace = placeKey
 	miniUsed = 0
@@ -815,6 +895,36 @@ local function placeMinimap()
 		end
 	end
 	for k = spotsUsed + 1, #spotTex do spotTex[k]:Hide() end
+	-- the quest givers (see givers): only inside the round minimap, as Blizzard's ! are
+	local gUsed = 0
+	if pc and Minimap:IsVisible() and #givers.list > 0 then
+		local yards = miniYards(zoom, indoor)
+		local r = Minimap:GetWidth() / 2
+		local perYard = r / (yards / 2)
+		local cs, sn = math.cos(facing), math.sin(facing)
+		for _, g in ipairs(givers.list) do
+			if g[1] == pc then
+				local ex, ny = -(g[3] - py), g[2] - px
+				if rotate then ex, ny = ex * cs + ny * sn, -ex * sn + ny * cs end
+				local x, y = ex * perYard, ny * perYard
+				if x * x + y * y <= (r - 6) ^ 2 then
+					gUsed = gUsed + 1
+					local t = givers.tex[gUsed]
+					if not t then
+						t = miniFrame:CreateTexture(nil, "OVERLAY", nil, 2)
+						t:SetTexture(GIVER_RING)
+						t:SetSize(26, 26)
+						givers.tex[gUsed] = t
+					end
+					t:SetVertexColor(1, 0.82, 0.2, 0.95)
+					t:ClearAllPoints()
+					t:SetPoint("CENTER", Minimap, "CENTER", x, y)
+					t:Show()
+				end
+			end
+		end
+	end
+	for k = gUsed + 1, #givers.tex do givers.tex[k]:Hide() end
 	if pc and Minimap:IsVisible() and (#miniPath > 0 or miniDest) and not cave then
 		local yards = miniYards(zoom, indoor)
 		local r = Minimap:GetWidth() / 2
@@ -838,6 +948,25 @@ local function placeMinimap()
 			end
 		end
 		if best then prog.j = best end
+		-- a shortcut onto the way (04.12.2026: "können wir das nicht lokal nachkalkulieren?" - the way went round a
+		-- loop to a ? right beside the player): the point where straight line + rest of the way is shortest, when the
+		-- straight line is at most SHORT_YD and it saves at least half. No line of sight in the game's API: never
+		-- indoors (buildings, caves - too winding)
+		local from = best or any
+		if from and not indoor then
+			local SHORT_YD = 60
+			local follow, pick, pickCost
+			for _, pt in ipairs(miniPath) do
+				if pt[1] == pc and pt[4] >= prog.j and pt[5] then
+					local air = math.sqrt((pt[2] - px) ^ 2 + (pt[3] - py) ^ 2)
+					local cost = air + pt[5]
+					if pt[4] == from then follow = cost end
+					if air <= SHORT_YD and (not pickCost or cost < pickCost) then pick, pickCost = pt[4], cost end
+				end
+			end
+			if pick and follow and pick > from and pickCost < follow * 0.5 then prog.j, best = pick, pick end
+		end
+		ns.RouteJump = { path = prog.path, j = prog.j }   -- (Guide.lua: the navi's distance from there on)
 		-- far from the way (03.12.2026: dead at the graveyard, the line ran to the way's start and the whole loop):
 		-- the line goes to the way's nearest point, the progress stays
 		prog.draw = best or any or prog.j
@@ -880,6 +1009,29 @@ local function placeMinimap()
 			miniIcon:Show()
 		end
 	end
+	-- the "Hier auch" quests' areas, light orange and fainter
+	if pc and ns.alsoSteps and ns.QuestArea and Minimap:IsVisible() then
+		local yards = miniYards(zoom, indoor)
+		local r = Minimap:GetWidth() / 2
+		local perYard = r / (yards / 2)
+		local cs, sn = math.cos(facing), math.sin(facing)
+		for _, t in ipairs(ns.alsoSteps) do
+			local oa = ns.QuestArea.Of(t)
+			if oa and oa.cont == pc then
+				local O = {}
+				for _, v in ipairs(oa.poly) do
+					local ex, ny = -(v[2] - py), v[1] - px
+					if rotate then ex, ny = ex * cs + ny * sn, -ex * sn + ny * cs end
+					O[#O + 1] = { ex * perYard, ny * perYard }
+				end
+				for k = 1, #O do
+					local a1, b1 = O[k], O[k % #O + 1]
+					miniSegment(a1[1], a1[2], b1[1], b1[2], r, ALSO_COLOR, 0.18, 2.6, GLOW)
+					miniSegment(a1[1], a1[2], b1[1], b1[2], r, ALSO_COLOR, 0.7, 0.8, SOFT)
+				end
+			end
+		end
+	end
 	-- the quest area (QuestArea.lua): faint white; red when left, with the way to where something is still missing
 	local qst = ns.QuestArea and ns.QuestArea.cur
 	local qarea = qst and qst.area or miniArea
@@ -919,15 +1071,16 @@ end
 -- Only for the quest whose area is active right now (04.12.2026: "nur ausblenden, wenn es jetzt wirklich aktiv ist -
 -- sonst fehlt sie für alle anderen Quests, auch die außerhalb des Plans"): the minimap shows the blob of the focused
 -- (super-tracked) quest - hidden while that is the active quest; the world map's blob pin while it draws that quest.
-local blobsOff = false
+local blobsOff, blobsAt = false, 0
 local function blobs()
 	local st = ns.QuestArea and ns.QuestArea.cur
 	local q = st and st.s and st.s.q
 	if M4LevelGuideDB and M4LevelGuideDB.noMapRoute then q = nil end
-	local focus = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
-	local off = q ~= nil and (not focus or focus == 0 or focus == q)
-	if off ~= blobsOff then
-		blobsOff = off
+	local off = q ~= nil
+	-- while off: set again every second (04.12.2026: after a /reload the game had put its own values back)
+	local now = GetTime()
+	if off ~= blobsOff or (off and now - blobsAt > 1) then
+		blobsOff, blobsAt = off, now
 		for _, f in ipairs({ "SetQuestBlobInsideAlpha", "SetQuestBlobOutsideAlpha", "SetQuestBlobRingAlpha" }) do
 			if Minimap[f] then pcall(Minimap[f], Minimap, off and 0 or 1) end
 		end
@@ -973,7 +1126,8 @@ local function update()
 	end
 	local key = table.concat({ tostring(shownMap), tostring(pid), tostring(idx), math.floor(W), math.floor(H),
 		math.floor(scale * 10), tostring(M4LevelGuideDB and M4LevelGuideDB.noMapRoute), spKey,
-		ns.QuestArea and ns.QuestArea.Key() or "" }, ":")
+		ns.QuestArea and ns.QuestArea.Key() or "", ns.alsoSteps and #ns.alsoSteps or 0,
+		ns.alsoSteps and tostring(ns.alsoSteps[1].q) or "" }, ":")
 	if key == lastKey then return end
 	lastKey = key
 	local ok, err = pcall(draw)
@@ -1213,6 +1367,9 @@ local function updatePlate(unit)
 	else
 		plateDiag("last", "no guid")
 	end
+	-- the quest this mob counts for (QuestArea.MobNear: a later objective's mob right here - 04.12.2026)
+	ns.plateQ = ns.plateQ or {}
+	ns.plateQ[unit] = kind and kindQ ~= start and kindQ or nil
 	local holder = plate.m4lgQuestIcon
 	if not kind then if holder then holder:Hide() end return end
 	if not holder then
@@ -1300,6 +1457,7 @@ plateFrame:SetScript("OnEvent", function(_, ev, unit)
 		local plate = C_NamePlate.GetNamePlateForUnit(unit)
 		if plate and plate.IsForbidden and plate:IsForbidden() then plate = nil end
 		if plate and plate.m4lgQuestIcon then plate.m4lgQuestIcon:Hide() end
+		if ns.plateQ then ns.plateQ[unit] = nil end
 	elseif not platePending then
 		-- the log changed (an objective done) or the fight ended (GUIDs readable again): all plates, once
 		platePending = true

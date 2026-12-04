@@ -285,6 +285,7 @@ local function fillOverview()
 	if not overview then return end
 	local steps, idx, plan = state()
 	local v = overview.values
+	if overview.del then overview.del:SetEnabled(plan ~= nil) end
 	if not (steps and plan) then for _, x in ipairs(v) do x:SetText("–") end return end
 	local rest, total, quests = 0, 0, 0
 	for j, s in ipairs(steps) do
@@ -655,6 +656,26 @@ local function build()
 		p:SetPoint("BOTTOMRIGHT", 0, 0)
 		overview = ns.NativeWindow.Figures(p, p.Title, { "Plan vom", "Ziel", "Schritt", "Quests", "Gesamt", "Rest" })
 		overview.SetWidth(320)
+		-- delete the plan (04.12.2026: "man hat keine Möglichkeit, den Plan zu löschen"), after a question
+		StaticPopupDialogs["M4LG_REMOVE_PLAN"] = {
+			text = "Diesen Plan löschen?\n\nDer Guide zeigt dann keinen Plan mehr, bis du auf der Website einen neuen erstellst.",
+			button1 = "Löschen", button2 = "Abbrechen",
+			OnAccept = function()
+				if api() and api().removePlan then api().removePlan() end
+				fillOverview()
+				PV.Refresh(true)
+			end,
+			timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+		}
+		local del = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+		del:SetSize(140, 24)
+		del:SetPoint("BOTTOMLEFT", 20, 16)
+		del:SetText("Plan löschen")
+		del:SetScript("OnClick", function()
+			local _, _, plan = state()
+			if plan then StaticPopup_Show("M4LG_REMOVE_PLAN") end
+		end)
+		overview.del = del
 	end, onShow = fillOverview })
 	win:AddTab({ key = "rec", title = "Rekorder", icon = "Interface\\Icons\\INV_Misc_PocketWatch_01", build = function(page)
 		rsplit = ns.NativeWindow.Split(page, { listWidth = 360, onSelect = showRec,

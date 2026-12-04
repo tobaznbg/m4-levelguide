@@ -283,6 +283,14 @@ f:SetScript("OnEvent", function(_, ev, unit)
 	end
 end)
 
+-- while a dialog is open its list can change (04.12.2026: a new gossip line came in, the buttons were reused and the
+-- yellow highlight sat on the speech bubble instead of the quest): marked again five times a second
+C_Timer.NewTicker(0.2, function()
+	if (GossipFrame and GossipFrame:IsShown()) or (QuestFrameGreetingPanel and QuestFrameGreetingPanel:IsShown()) then
+		pcall(markDialog)
+	end
+end)
+
 -- the current step changes in Guide.lua (ticked off, skipped, another guide); the window may have moved or closed
 local lastWin
 C_Timer.NewTicker(0.5, function()

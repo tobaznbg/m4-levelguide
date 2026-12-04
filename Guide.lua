@@ -324,9 +324,10 @@ end)
 -- (steps already done are passed over then)
 -- Two sounds (29.11.2026): the important moments - arrived in the quest area (a walk ends at an objective) and a
 -- quest's objectives done - get the ready-check bell (short, clear, not used by anything else while questing); every
--- other step (a walk leg, accept, turn-in, a flight) only the soft map ping. Several steps at once: the important one.
+-- other step (a walk leg, accept, turn-in, a flight) only the alarm clock beep. Several steps at once: the important one.
 local SOUND_CLEAR = (SOUNDKIT and SOUNDKIT.READY_CHECK) or 8960
-local SOUND_SOFT = (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175
+-- (04.12.2026: "der Map-Ping-Sound ist doof", the click "VIEL zu dezent", the invite "zu bekannt" - the alarm clock)
+local SOUND_SOFT = (SOUNDKIT and SOUNDKIT.ALARM_CLOCK_WARNING_2) or 12867
 local STEP_SOUND_GAP, quietUntil, lastSound, lastClear = 1, GetTime() + 10, 0, 0
 local function stepSound(from, to)
 	local t = GetTime()
@@ -590,8 +591,16 @@ local function findPull()
 		local d = vec(t.m, p[1], p[2], t.x, t.y)
 		return d ~= nil and d <= (r or PULL_YD)
 	end
+	-- a later objective whose area the player stands in, while the plan only walks (04.12.2026: "obwohl ich direkt
+	-- daneben stehe, will er erstmal die Quest abgeben??"): shown now; kept until the area is left (QuestArea away)
+	local walking = MOVE[steps[G.idx].k] and ns.QuestArea
 	for j = G.idx + 1, #steps do
 		local t = steps[j]
+		if walking and j <= G.idx + PULL_AHEAD and t.k == "objective" and t.q and not noPull[j] and inLog(t.q)
+			and not objectivesDone(t.q) and not stateDone(t) and ns.QuestArea.Of(t) then
+			local QA = ns.QuestArea
+			if (j == pulled and (QA.Near(t, 40) or QA.MobSeen(t.q) < 20)) or QA.Inside(t) or QA.MobNear(t.q) then return j end
+		end
 		if t.q and t.npc and not noPull[j] and not stateDone(t) then
 			if t.k == "accept" and j <= G.idx + PULL_AHEAD and not t.useItem and not inLog(t.q) and not flagged(t.q)
 				and preDone(t) and chainFree(j, t) then
@@ -644,6 +653,7 @@ local ALSO_YD, ALSO_MAX = 165, 2
 local objSteps, objStepsFor   -- q -> the plan's objective steps of quest q (rebuilt with a new plan)
 local function alsoLines(s)
 	local out = {}
+	ns.alsoSteps = nil
 	if not (s and steps and s.k == "objective") or dRun then return out end
 	if objStepsFor ~= steps then
 		objStepsFor, objSteps = steps, {}
@@ -655,6 +665,7 @@ local function alsoLines(s)
 		end
 	end
 	local seen = { [s.q or 0] = true }
+	local picked = {}
 	local function add(q)
 		if #out >= ALSO_MAX or seen[q] or not inLog(q) or C_QuestLog.IsComplete(q) then return end
 		seen[q] = true
@@ -662,6 +673,7 @@ local function alsoLines(s)
 			if not o.finished and o.text then
 				-- (03.12.2026: "Hier auch" once as a heading, under it only the objectives - no quest names)
 				out[#out + 1] = ("|cff9a9a9a- %s|r"):format(o.text)
+				picked[#picked + 1] = q
 				return
 			end
 		end
@@ -681,11 +693,31 @@ local function alsoLines(s)
 		end
 	end
 	if #out > 0 then table.insert(out, 1, "|cff9a9a9aHier auch:|r") end
+	-- their areas for the maps (MapRoute.lua, light orange - 04.12.2026: "das Hier auch kann er mit leichterem Orange
+	-- einzeichnen"): per quest its objective step nearest to the player
+	local also = {}
+	for _, q in ipairs(picked) do
+		local best, bd
+		for _, t in ipairs(objSteps[q] or {}) do
+			local d = areaDist(t)
+			if d and (not bd or d < bd) then best, bd = t, d end
+		end
+		if best then also[#also + 1] = best end
+	end
+	ns.alsoSteps = #also > 0 and also or nil
 	return out
 end
 local function findAway()
 	if not (steps and G) or dRun then return nil end
 	local s, w = steps[G.idx], steps[G.idx - 1]
+	-- a pulled objective (findPull): its area state, never "away" here (leaving it ends the pull)
+	local o = pulled and steps[pulled]
+	if o and o.k == "objective" and ns.QuestArea and ns.QuestArea.Of(o) then
+		local st = ns.QuestArea.Update(o)
+		-- pulled by its mobs here: no way back to the plan's area
+		if st and st.away then st.away, st.target, st.td = false, nil, nil end
+		return nil
+	end
 	-- the area around all spawn points (QuestArea.lua, 04.12.2026): away while outside it - the step stays shown
 	if s and s.k == "objective" and not stateDone(s) and ns.QuestArea and ns.QuestArea.Of(s) then
 		local st = ns.QuestArea.Update(s)
@@ -1625,6 +1657,12 @@ local function build()
 		-- a later waypoint already reached (a corner cut, a point passed wider than WAYPOINT_YD): the ones before it
 		-- count as done - the farthest one ahead within WAYPOINT_YD wins, the arrow never points back
 		local n = pathLen(s)
+		-- the minimap took a shortcut onto the way (MapRoute.lua): the waypoints before it count as passed
+		local rj = ns.RouteJump
+		if rj and rj.path == s.path and rj.j and math.floor(rj.j / 2) > wp and math.floor(rj.j / 2) <= n then
+			wp = math.floor(rj.j / 2)
+			m, x, y = aim(s)
+		end
 		-- walking beside the route (parallel, more than WAYPOINT_YD off it) never reaches its points: the arrow kept
 		-- pointing back at a point passed long ago. The route's segment nearest to the player (from the current one
 		-- on, a window ahead) decides: its end point is aimed at - only ever forward. Farther than JOIN_YD off the
@@ -1682,6 +1720,11 @@ local function build()
 		if s.k == "travel" and s.x then
 			local dt = vec(s.m, px, py, s.x, s.y)
 			if dt and dt < ARRIVE_YD and not away then setIndex(G.idx + 1); advance(); return end
+		end
+		-- a walk to a quest area: done once the player stands in it (04.12.2026: "dass er schon im Gebiet ist")
+		if s.k == "travel" and not away and ns.QuestArea then
+			local j = findAhead(function(t) return not MOVE[t.k] end, 4)
+			if j and steps[j].k == "objective" and ns.QuestArea.Inside(steps[j]) then setIndex(j); advance(); return end
 		end
 		local facing = GetPlayerFacing and GetPlayerFacing()
 		if d and facing then
@@ -2207,7 +2250,7 @@ fill = function()
 		head = "Zurück ins Questgebiet"
 		name = (steps[G.idx] and steps[G.idx].n) or name
 	end
-	if pulled and s == steps[pulled] then
+	if pulled and s == steps[pulled] and s.k ~= "objective" then
 		head = s.k == "accept" and "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:-1|t Gleich hier annehmen"
 			or "|TInterface\\GossipFrame\\ActiveQuestIcon:13:13:0:-1|t Gleich hier abgeben"
 	end
@@ -2522,7 +2565,10 @@ local function load()
 		if not newestOf[k] or at(g) > at(newestOf[k]) then newestOf[k] = g end
 	end
 	for _, g in ipairs(guides) do if newestOf[g.kind or "level"] == g then keep[#keep + 1] = g end end
-	guides = keep
+	-- deleted by the player (04.12.2026: "man hat keine Möglichkeit, den Plan zu löschen" - PlanView "Plan löschen"):
+	-- this character's list leaves it out; a newer plan from the website shows as usual
+	guides = {}
+	for _, g in ipairs(keep) do if not (CS.removed and CS.removed[g.id]) then guides[#guides + 1] = g end end
 	cleanText(guides)
 	-- the planner's "(unterwegs: ca. 1 Mobs um Stufe 55 mitnehmen (+250 XP, ca. 0 min))" on way steps is cut off and
 	-- confuses (29.11.2026): left out of the step names
@@ -2684,6 +2730,16 @@ ns.GuideAPI = {
 		show(true)
 	end,
 	toggle = function() if G then show(not G.shown) end end,
+	-- delete the plan shown (for this character): the window says "Kein Plan geladen" until a new one comes
+	removePlan = function()
+		if not (plan and CS) then return end
+		CS.removed = CS.removed or {}
+		CS.removed[plan.id] = true
+		if ns.QuestArea then ns.QuestArea.cur = nil end
+		load()
+		if refresh then refresh() end
+		if ns.Fire then ns.Fire("guide") end
+	end,
 }
 
 -- /m4lg guide | skip | back | guides [n] (dispatcher in Names.lua)

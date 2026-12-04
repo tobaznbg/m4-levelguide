@@ -164,6 +164,38 @@ local function targets(s, a)
 	return list
 end
 
+-- the player stands in the step's area (Guide.lua: the walk to it is done - 04.12.2026)
+function A.Inside(s)
+	local a = A.Of(s)
+	if not a then return false end
+	local pc, px, py = A.Player()
+	return pc == a.cont and inside(a.poly, px, py)
+end
+
+-- within yd of the step's area (inside counts)
+function A.Near(s, yd)
+	local a = A.Of(s)
+	if not a then return false end
+	local pc, px, py = A.Player()
+	if pc ~= a.cont then return false end
+	return inside(a.poly, px, py) or edgeDist(a.poly, px, py) <= yd
+end
+
+-- a living mob of quest q on a nameplate (MapRoute.lua ns.plateQ) - also outside the plan's spawn points
+-- (04.12.2026: "es bleibt bei Laufen zur Abgabe, dabei steht so'n Vieh 10 m von mir weg - hier sind 10 Stück");
+-- MobSeen: seconds since one was last seen
+A.seen = {}
+function A.MobNear(q)
+	for unit, uq in pairs(ns.plateQ or {}) do
+		if uq == q and UnitExists(unit) and not UnitIsDead(unit) then A.seen[q] = GetTime() return true end
+	end
+	return false
+end
+function A.MobSeen(q)
+	if A.MobNear(q) then return 0 end
+	return A.seen[q] and GetTime() - A.seen[q] or math.huge
+end
+
 -- the state for the current step (Guide.lua, every half second); nil when the step has no area
 function A.Update(s)
 	local a = A.Of(s)
