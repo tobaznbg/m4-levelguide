@@ -809,7 +809,30 @@ function givers.refresh()
 				for _, pq in ipairs(type(t.pre) == "table" and t.pre or {}) do
 					if not flaggedQ(pq) then ready = false break end
 				end
-				local cont, wx, wy = ready and worldOf(t.m, t.x, t.y)
+				-- the plan takes it at a level the player has not nearly reached (05.12.2026: the ring sat at the hunter
+				-- trainer for "Die Bestie zähmen", planned at 12, offered from 10 - the player was 7): not offered yet
+				if t.lvl and (UnitLevel("player") or 0) <= math.floor(tonumber(t.lvl) or 0) - 2 then ready = false end
+				if type(t.preAny) == "table" and #t.preAny > 0 then
+					local any = false
+					for _, pq in ipairs(t.preAny) do if flaggedQ(pq) then any = true break end end
+					ready = ready and any
+				end
+				-- no pre in the plan: an accept or turn-in of another quest at an NPC within 40 yd before it in the plan,
+				-- not done yet, is most likely its chain - the NPC offers it only after that (04.12.2026: the ring sat
+				-- beside the ? of a turn-in, the follow-up was not offered yet; as Guide.lua chainFree)
+				if ready and not (t.pre or t.preAny) then
+					for u = idx, j - 1 do
+						local v = steps[u]
+						if (v.k == "turnin" or v.k == "accept") and v.q and v.q ~= t.q and not flaggedQ(v.q)
+							and v.m == t.m and v.x then
+							local c1, x1, y1 = worldOf(v.m, v.x, v.y)
+							local c2, x2, y2 = worldOf(t.m, t.x, t.y)
+							if c1 and c2 and (x1 - x2) ^ 2 + (y1 - y2) ^ 2 <= 40 * 40 then ready = false break end
+						end
+					end
+				end
+				local cont, wx, wy
+				if ready then cont, wx, wy = worldOf(t.m, t.x, t.y) end   -- (not "ready and worldOf()": that keeps only cont)
 				if cont then
 					-- one ! per NPC: gold when any of his is in this part
 					local key = math.floor(wx / 3) .. ":" .. math.floor(wy / 3)
@@ -1006,7 +1029,10 @@ local function placeMinimap()
 			end
 			miniIcon:ClearAllPoints()
 			miniIcon:SetPoint("CENTER", Minimap, "CENTER", x, y)
-			miniIcon:Show()
+			-- an NPC on the minimap already has Blizzard's ! / ? (04.12.2026: "das doppelte Questzeichen ist doof"):
+			-- ours only on the edge, while he is out of range
+			local npcHere = (miniDest[4] == "accept" or miniDest[4] == "turnin") and d <= limit and not miniDest[5]
+			miniIcon:SetShown(not npcHere)
 		end
 	end
 	-- the "Hier auch" quests' areas, light orange and fainter

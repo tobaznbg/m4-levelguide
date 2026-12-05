@@ -160,16 +160,35 @@ end
 
 local function mark(b, ids, titles)
 	if not (b and b.IsShown and b:IsShown()) then return end
-	local q = b.questID or (b.GetElementData and (function()
+	-- the list entry's own data first: a reused button may still carry an old questID (05.12.2026)
+	local q = (b.GetElementData and (function()
 		local d = b:GetElementData()
 		return d and d.info and d.info.questID
-	end)())
+	end)()) or b.questID
 	local t = buttonText(b)
 	glow(b, ids ~= nil and ((q and ids[q]) or (t and titles[t])) or false)
 end
 
 local function markDialog()
 	local ids, titles = stepQuests()
+	-- also every quest the plan accepts later in this part, up to the next flight / hearthstone (05.12.2026: "wenn man
+	-- die später eh annimmt, dann bitte auch gleich gelb") - taken now, the guide passes over their accepts later
+	local steps, idx
+	if ns.GuideState then steps, idx = ns.GuideState() end   -- (not "a and f()": that keeps only steps)
+	if steps and idx then
+		ids, titles = ids or {}, titles or {}
+		for j = idx, #steps do
+			local t = steps[j]
+			if j > idx and (t.k == "fly" or t.k == "hearth") then break end
+			-- (not once taken: in the log it is a quest in progress, 05.12.2026)
+			if t.k == "accept" and t.q and not C_QuestLog.GetLogIndexForQuestID(t.q) then
+				ids[t.q] = true
+				if t.n then titles[t.n:lower()] = true end
+				local tt = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(t.q)
+				if tt and tt ~= "" then titles[tt:lower()] = true end
+			end
+		end
+	end
 	-- gossip (scroll box in newer clients, numbered buttons in older)
 	local gp = GossipFrame and GossipFrame.GreetingPanel
 	if gp and gp.ScrollBox and gp.ScrollBox.ForEachFrame then

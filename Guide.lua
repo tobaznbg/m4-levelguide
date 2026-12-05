@@ -749,6 +749,7 @@ local function shownIdx() return pulled or away or (G and G.idx) end
 -- for the maps (MapRoute.lua): the objective step whose area the player left (drawn red), nil when not away
 ns.GuideAway = function() return away and not pulled and G and G.idx or nil end
 local function updatePull()
+	if UnitIsDeadOrGhost("player") then return end   -- dead: pulled / away stay as they were
 	local j, a_ = findPull(), findAway()
 	local al = nil
 	if j and holdsCurrent() then j, al = nil, j end
@@ -867,7 +868,8 @@ local function onTaxiMap()
 	local j = findAhead(function(s)
 		if s.k ~= "learn" then return false end
 		if knowsTaxi(s) then return true end
-		local px, py = s.m and playerOn(s.m)
+		local px, py
+		if s.m then px, py = playerOn(s.m) end   -- (not "s.m and playerOn()": that keeps only px)
 		local d = px and vec(s.m, px, py, s.x, s.y)
 		return not d or d < LEARN_YD
 	end, 6)
@@ -983,7 +985,8 @@ end
 -- hearth not taken while they moved on - the guide follows to the later step they are at (checked every 2 s and on
 -- each zone change; never after a step back by hand, never on a taxi)
 local function followAhead()
-	if hold or UnitOnTaxi("player") then return end
+	-- dead / a ghost (04.12.2026: "der Guide darf nicht springen, wenn man tot ist"): the graveyard is no progress
+	if hold or UnitOnTaxi("player") or UnitIsDeadOrGhost("player") then return end
 	local s = steps[G.idx]
 	if not (s and (s.k == "travel" or s.k == "fly" or s.k == "hearth")) then return end
 	if s.k == "travel" and nearStep(G.idx) ~= false then return end
@@ -1138,6 +1141,48 @@ local function questLeft()
 	return left
 end
 
+-- debug (05.12.2026: "eine gut sichtbare Zeile: Delta zum geplanten Aufwand der Quest"): the quest's online time
+-- since accept (Recorder ns.QuestTime) against the plan's time for the same progress - its accept, the ways to its
+-- objective steps and those steps x the share of objectives done. Text and seconds (+ = slower than planned).
+ns.QuestDelta = function()
+	local s = steps and G and steps[G.idx]
+	if not (s and ns.QuestTime) then return end
+	local q = s.q
+	if not q and WAYS[s.k] then
+		for j = G.idx + 1, math.min(#steps, G.idx + 6) do
+			if steps[j].q then q = steps[j].q break end
+			if not WAYS[steps[j].k] then break end
+		end
+	end
+	local spent, done = ns.QuestTime(q)
+	if not (q and spent) then return end
+	local fixed, obj, way = 0, 0, 0
+	for _, t in ipairs(steps) do
+		if WAYS[t.k] then
+			way = way + (tonumber(t.s) or 0)
+		else
+			if t.q == q and t.k == "accept" then fixed = fixed + (tonumber(t.s) or 0) end
+			if t.q == q and t.k == "objective" then fixed, obj = fixed + way, obj + (tonumber(t.s) or 0) end
+			way = 0
+			if t.q == q and t.k == "turnin" then break end
+		end
+	end
+	local frac = done and 1 or 0
+	if not done and inLog(q) then
+		local need, have = 0, 0
+		for _, o in ipairs(C_QuestLog.GetQuestObjectives(q) or {}) do
+			local n = o.numRequired or 1
+			need = need + n; have = have + math.min(o.numFulfilled or (o.finished and n or 0), n)
+		end
+		frac = need > 0 and have / need or 0
+	end
+	local planned = fixed + obj * frac
+	local d = spent - planned
+	local col = d > 60 and "|cffff5a4a" or (d < -60 and "|cff34c759" or "|cffffd100")
+	return ("%sQuest %s%s|r  |cffb0b0b0(%s gebraucht, Plan %s bei %d%%)|r"):format(col, d >= 0 and "+" or "-",
+		fmtTime(math.abs(d)), fmtTime(spent), fmtTime(planned), math.floor(frac * 100 + 0.5)), d
+end
+
 local function stepLine(s)
 	local t = KIND[s.k] or s.k
 	if s.k == "fly" and s.to then return t .. ": " .. s.to end
@@ -1232,7 +1277,8 @@ local function objectiveLines(s)
 	-- (not "a and b and f()": that keeps only f's first value, name and icon were lost)
 	local itemId, itemName, itemIcon
 	if ns.QuestItem and inLog(s.q) then itemId, itemName, itemIcon = ns.QuestItem(s.q) end
-	if itemId and (s.k == "objective" or s.k == "grind") and not C_QuestLog.IsComplete(s.q) then
+	-- (05.12.2026: "Item wird 3 mal dargestellt, es reicht 1x" - the button beside the window shows it; no line)
+	if false and itemId and (s.k == "objective" or s.k == "grind") and not C_QuestLog.IsComplete(s.q) then
 		out[#out + 1] = ("|T%s:16|t |cffffd100%s benutzen|r |cff8e8e93(Button %s)|r")
 			:format(tostring(itemIcon or 134400), itemName or "Quest-Gegenstand", ns.questItemSide or "rechts")
 	end
@@ -1262,7 +1308,7 @@ local function fontOr(name, fallback) return (rawget(_G, name) and name) or fall
 -- the next step right under the NPC (an arrow in front, no rule any more)
 local LAYOUT = { { "name", 4 }, { "who", 3 }, { "next", 4 }, { "objs", 6 }, { "npc", 4 }, { "hint", 6 } }
 -- the debug window under it (/m4lg debug): planned vs real time, the rest, XP/h, plan and guide
-local DLAYOUT = { { "timing", 0 }, { "rest", 2 }, { "xp", 2 }, { "stamp", 2 }, { "raw", 6 } }
+local DLAYOUT = { { "qdelta", 0 }, { "timing", 4 }, { "rest", 2 }, { "xp", 2 }, { "stamp", 2 }, { "raw", 6 } }
 relayout = function()
 	if not win then return end
 	if G and G.navCollapsed then   -- folded: only the bar (what to do, how far), as wide as the list under it
@@ -1433,6 +1479,7 @@ local function build()
 		t_:SetJustifyH("LEFT"); t_:SetWidth(WIN_W - 24)
 		return t_
 	end
+	win.qdelta = dfs("GameFontNormalLarge")   -- (ns.QuestDelta)
 	win.timing = dfs("GameFontHighlightSmall")
 	win.rest = dfs("GameFontDisableSmall")
 	win.xp = dfs("GameFontDisableSmall")
@@ -1572,7 +1619,7 @@ local function build()
 				mm, guard = info and info.parentMapID, guard + 1
 				if info and info.mapType and info.mapType <= 2 then break end   -- continent reached
 			end
-			if (dh and dh < 150) or inZone then setIndex(G.idx + 1); advance(); return end
+			if ((dh and dh < 150) or inZone) and not UnitIsDeadOrGhost("player") then setIndex(G.idx + 1); advance(); return end
 		end
 		if s and UnitOnTaxi("player") then
 			-- in the air: time since take-off, and the time left when this route was flown before (else the plan's)
@@ -1719,10 +1766,10 @@ local function build()
 		if joinX then d, b = vec(m, px, py, joinX, joinY) end   -- off the route: straight onto it first
 		if s.k == "travel" and s.x then
 			local dt = vec(s.m, px, py, s.x, s.y)
-			if dt and dt < ARRIVE_YD and not away then setIndex(G.idx + 1); advance(); return end
+			if dt and dt < ARRIVE_YD and not away and not UnitIsDeadOrGhost("player") then setIndex(G.idx + 1); advance(); return end
 		end
 		-- a walk to a quest area: done once the player stands in it (04.12.2026: "dass er schon im Gebiet ist")
-		if s.k == "travel" and not away and ns.QuestArea then
+		if s.k == "travel" and not away and ns.QuestArea and not UnitIsDeadOrGhost("player") then
 			local j = findAhead(function(t) return not MOVE[t.k] end, 4)
 			if j and steps[j].k == "objective" and ns.QuestArea.Inside(steps[j]) then setIndex(j); advance(); return end
 		end
@@ -1973,7 +2020,7 @@ stepIcon = function(s)
 	if s.k ~= "objective" then return STEP_ICON[s.k] end
 	if s.startItem or s.farm then return LOOT_ICON end
 	local kind, icon = objectiveKind(s)
-	if kind == "use" then return icon and tostring(icon) or USE_ICON end
+	if kind == "use" then return USE_ICON end   -- (the item itself only on its button, 05.12.2026)
 	if kind == "loot" then return LOOT_ICON end
 	if kind == "kill" then return KILL_ICON end
 	if kind == "object" then return OBJECT_ICON end
@@ -2157,7 +2204,7 @@ local function fillLoot()
 	win.who:SetText(e.done and (e.winner and ((e.winnerShown or e.winner) .. " gewinnt") or "Alle passen") or "Würfeln läuft …")
 	win.objs:SetText(table.concat(lines, "\n"))
 	win.next:SetText(table.concat(older, "\n"))
-	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText(""); win.raw:SetText("")
+	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText(""); win.raw:SetText(""); win.qdelta:SetText("")
 	win.xp:SetText(xpLine())
 	win.foot:SetText(dRun and ("%s · %s XP"):format(dRun.name or "Dungeon", groupDigits(dRun.xp)) or "")
 	win.arrow:Hide(); win.dist:SetText("")
@@ -2186,7 +2233,7 @@ local function fillDungeon()
 	end
 	win.objs:SetText(table.concat(lines, "\n"))
 	win.next:SetText("")
-	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText(""); win.raw:SetText("")
+	win.npc:SetText(""); win.hint:SetText(""); win.timing:SetText(""); win.rest:SetText(""); win.stamp:SetText(""); win.raw:SetText(""); win.qdelta:SetText("")
 	win.xp:SetText(xpLine())
 	win.foot:SetText("")
 	win.arrow:Hide(); win.dist:SetText("")
@@ -2212,7 +2259,7 @@ fill = function()
 		win.name:SetText("Kein Plan geladen")
 		win.npc:SetText('Auf der Website planen, Guide "Im Spiel aktivieren", dann /reload.')
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText(""); win.timing:SetText("")
-		win.who:SetText(""); win.stamp:SetText(""); win.raw:SetText(""); win.foot:SetText("")
+		win.who:SetText(""); win.stamp:SetText(""); win.raw:SetText(""); win.qdelta:SetText(""); win.foot:SetText("")
 		win.xp:SetText(xpLine())
 		win.arrow:Hide(); win.dist:SetText("")
 		return
@@ -2223,7 +2270,7 @@ fill = function()
 		win.name:SetText(plan.kind == "dungeon" and ("Guide fertig – " .. tostring(plan.dungeon or "Dungeon") .. " kann kommen") or "Zeit für einen neuen Plan")
 		win.npc:SetText(goalText() .. "Plan vom " .. planStamp())
 		win.objs:SetText(""); win.next:SetText(""); win.rest:SetText(""); win.hint:SetText("")
-		win.who:SetText(""); win.stamp:SetText(""); win.raw:SetText("")
+		win.who:SetText(""); win.stamp:SetText(""); win.raw:SetText(""); win.qdelta:SetText("")
 		win.xp:SetText(xpLine())
 		local d = G.delta or 0
 		win.foot:SetText(math.abs(d) < 60 and "Plan: im Takt geschafft"
@@ -2311,6 +2358,7 @@ fill = function()
 	local ql = not cave and questLeft()
 	win.foot:SetText("")
 	win.timing:SetText(ql and ("Quest noch ca. %s"):format(ql < 60 and "1 min" or fmtTime(ql)) or "")
+	win.qdelta:SetText(G.debug and not cave and ns.QuestDelta() or "")
 	local rest = 0
 	for j = G.idx, #steps do rest = rest + (tonumber(steps[j].s) or 0) end
 	local pl = plannedLevel(G.idx)
